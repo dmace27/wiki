@@ -1,83 +1,119 @@
-# Task 3 Verification Record
+# Task 3 verification record
 
-This record separates repeatable automated verification from environment- and
-user-data-dependent manual checks. It must not be read as an OCR quality claim
-for notes that were not available during implementation.
+Verified November 26, 2026, against repository revision `e0d1b7a`. The two
+PDFs and the populated test project are local to this workspace. The pilot
+project and its logs are under `out/probability-workflow/`.
 
-## Automated end-to-end result
+## Deterministic verification
 
-**Date:** 2026-08-11  
-**Environment:** macOS, AppleClang 21, SQLite 3 with FTS5
+The development and ASan/UBSan CTest suites each passed **164/164** on
+macOS arm64. The integration suite exercises initialization, source import
+and extraction, correction, proposal validation, preview-bound approval,
+atomic apply, immutable source copies, and FTS search. It uses deterministic
+model and extraction fixtures where applicable.
 
-The `import through apply produces a searchable source-linked article`
-integration test completes the following real service path:
+## Real probability workflow
 
-1. initialize a project and apply migrations;
-2. import a project-owned synthetic PDF fixture into immutable source storage;
-3. render/extract one page through injected local PDF/OCR adapter boundaries;
-4. inspect and correct the page through `ReviewService`;
-5. create a schema- and citation-validated proposal through `Compiler` and a
-   deterministic local `LanguageModel` double;
-6. approve without writing or indexing;
-7. atomically apply through `VaultWriter`;
-8. confirm the immutable PDF was copied into the vault and the generated
-   footnote contains `#page=1`;
-9. search `markov chains` through SQLite FTS5; and
-10. receive `Markov Chains` and `vault/Markov Chains.md`.
+The fresh test project applied seven migrations and imported two independent
+sources. The textbook excerpt supplied 64 rendered pages, including 59
+with usable native text. Initial extraction recorded five failed textbook
+pages while Tesseract was still unavailable, so that count is specific to
+the initial run, which took 15.24 seconds. The Goodnotes export supplied
+59 rendered pages. Its
+embedded recognition layer was treated as native on 58 pages by default,
+even where the visible equations disagreed with the extracted text.
 
-The complete development suite passed: 49/49 CTest tests. The end-to-end model
-double is deterministic and offline, but all parsing, validation, database
-transactions, Markdown rendering, source copying, FTS indexing, and searching
-are production implementations.
+For the pilot, a process-local `pdftotext` wrapper forced Tesseract 5.5.5 to
+read the Goodnotes page images. This took 23.75 seconds with one OCR thread.
+Of 59 pages, 58 returned OCR text and one returned no usable text. Four
+pages (2, 6, 14, and 16) were visually inspected and corrected with
+`kc review extraction --text-file`. The remaining 54 OCR pages stayed
+unreviewed and were excluded from compilation. The corrections preserve
+the cited mathematical content and omit peripheral or misleading source
+wording where appropriate.
 
-## OCR accuracy result
+## OCR sample
 
-An accuracy percentage for actual handwritten probability notes was **not
-measured** in this workspace. No user Goodnotes export or other real
-probability-note PDF is checked into the repository, and the current execution
-environment does not provide `tesseract` or `pdftotext`. Reporting a synthetic
-adapter result as handwriting OCR accuracy would be misleading.
+The score below uses visually aligned prose excerpts from the four reviewed
+pages. Prose is lowercased, punctuation is ignored, and whitespace is
+normalized before counting character edits. A formula counts as recovered
+only if its full linearized expression appears in OCR text after stripping
+whitespace. These are sampled error counts, with no corpus-wide estimate.
 
-The automated PDF tests do establish the failure contract needed for later
-manual sampling:
+| Goodnotes PDF page | Prose edits / reference characters | Formulas recovered exactly |
+| --- | ---: | ---: |
+| 2 | 39 / 90 | 0 / 2 |
+| 6 | 111 / 226 | 0 / 2 |
+| 14 | 30 / 62 | 0 / 1 |
+| 16 | 35 / 69 | 0 / 2 |
+| **Total** | **215 / 447 (48.1%)** | **0 / 7** |
 
-- every rendered PDF page gets a row and project-relative retained image;
-- usable native text bypasses OCR;
-- successful OCR remains `ocr_unreviewed` until reviewed; and
-- missing, failed, or unusable OCR is stored as `failed`, never as good text.
+The pilot needed manual transcription for all four selected notes pages.
+Tesseract's fallback and the PDF's embedded recognition both warrant
+review before their handwritten mathematics is used in a proposal.
 
-When real notes and Tesseract are available, record accuracy page by page using
-the following reproducible sample rather than a subjective summary:
+## Local model and proposal review
 
-| Source/page | Native/OCR | Characters expected | Character errors | Accuracy | Main error types |
-| --- | --- | ---: | ---: | ---: | --- |
-| _Not run—fixture unavailable_ | — | — | — | — | — |
+The Mac identified itself as `Mac17,9` with 48 GiB of RAM. Ollama 0.33.2
+ran `gemma3:12b` (11.8B parameters, Q4_K_M, digest prefix
+`b92b218582c5`) on the GPU with a 32,768-token context and approximately
+8.3 GB reported resident by Ollama. The textbook-only Birthday Problem
+request took 48.19 seconds and the corrected Goodnotes-only Bayes Rule
+request took 38.40 seconds. Both returned parseable replies that were
+rejected because the supplied citation byte ranges did not match their
+quotes. The unmodified workflow yielded **0/2 valid proposals**. The
+redacted failure records do not provide a per-citation denominator.
 
-Use `kc review extraction SOURCE_ID --page N` to compare the retained image and
-text, then calculate `(expected characters - substitutions - insertions -
-deletions) / expected characters`. Record formulas, arrows, subscripts, and
-handwriting separately because aggregate prose accuracy can hide the most
-important probability-notation failures.
+A temporary loopback bridge offered Gemma numbered spans from evidence the
+compiler had selected. Using a small response schema, it translated the
+chosen numbers to verbatim quotes and UTF-8 byte ranges and passed proposals
+through the normal CLI validator. Earlier variants that asked for a larger
+proposal either stalled or returned incomplete structured output. In the
+final model-assisted pass, responses took 4.79–7.35 seconds in Ollama. Three
+proposals persisted, and one encountered a database lock during a concurrent
+apply. One earlier candidate also cited a textbook span with a control
+character and failed rendering validation.
 
-## Obsidian source-link result
+The assistant reviewed the exact previews and compared claims with the
+rendered source pages. Sample Spaces used the model-assisted explanation.
+The Birthday Problem, Conditional Probability, and Bayes Rule drafts
+needed reviewer edits for notation or mathematical conditions. The bridge
+submitted those edits with exact spans from compiler-selected evidence, so
+approval, application, and indexing could be exercised. These edits are
+part of the pilot, not evidence of unattended model quality. All 11 final
+proposal citations also matched the independently recomputed UTF-8 byte spans.
 
-The generated artifact was verified mechanically:
+## Applied articles and search
 
-- the cited immutable PDF exists beneath the configured vault `_sources`
-  directory;
-- its filename contains both source and source-version IDs;
-- the Markdown target is vault-relative; and
-- a PDF citation appends `#page=1`.
+| Article | Physical PDF pages linked | Search query |
+| --- | --- | --- |
+| Sample Spaces | Textbook 20, Goodnotes 2 | `possible outcomes` |
+| Birthday Problem | Textbook 30, Goodnotes 6 | `shared birthday` |
+| Conditional Probability | Textbook 63, Goodnotes 14 | `conditional probability` |
+| Bayes Rule | Goodnotes 16 | `total probability` |
 
-Obsidian 1.12.7 is installed on the verification machine. An interactive
-click-through was attempted with a temporary test vault, but the Obsidian vault
-launcher did not accept automated accessibility actions, so opening the PDF at
-the requested page was **not confirmed in the UI**. No existing user vault was
-modified during that attempt.
+For each article, the exact reviewed Markdown matched the applied file
+byte for byte. Approval alone did not create the article. The copied PDFs
+matched the original SHA-256 hashes, and each query returned its intended
+article. A preview token changed after the temporary model configuration
+was restored. The pilot refreshed the preview and verified that the
+rendering and citation evidence were identical before approving it.
 
-The remaining manual acceptance step is therefore explicit: open the generated
-vault in Obsidian, click one source footnote, verify that the copied PDF opens,
-and record whether Obsidian honors the `#page=N` fragment on the installed
-version. If it opens the PDF but ignores the fragment, the immutable source
-link is still valid, but page navigation needs an Obsidian-version-specific
-fallback before claiming full manual acceptance.
+## Obsidian citation check
+
+In Obsidian 1.12.7, the Sample Spaces article's rendered footnotes were
+clicked in Reading view. The copied textbook opened at PDF page **20**
+and the copied Goodnotes scan opened at PDF page **2**. The PDF viewer's
+page field and visible page agreed in both cases. The numbers are physical
+PDF pages, which can differ from the printed page numbers in the book.
+If page navigation fails in another version, the cited file remains in
+the vault's `_sources/` directory and the footnote label gives the page
+number to enter in the PDF viewer.
+
+## Release coverage still open
+
+This run covered two probability PDFs. Typed scans, mixed-source files,
+Markdown from unrelated subjects, isolated peak memory at semester scale,
+and failure recovery on a semester-sized corpus require separate test data.
+The default workflow's citation validation and handwritten extraction
+failures keep the real-notes release gate open.
