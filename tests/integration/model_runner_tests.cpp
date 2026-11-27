@@ -6,6 +6,7 @@
 #include "../contract_cases.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <nlohmann/json.hpp>
 
 #include <filesystem>
@@ -53,9 +54,12 @@ kc::models::ProposalGenerationRequest generation_request() {
 }
 
 nlohmann::json valid_proposal() {
-  return kc::test::read_json(
+  auto proposal = kc::test::read_json(
       std::filesystem::path(KC_TEST_FIXTURES_DIR) /
       "article-proposal.valid.json");
+  proposal["sections"][0]["blocks"][0]["citations"] = {1};
+  proposal["related_concepts"][0]["citations"] = {1};
+  return proposal;
 }
 
 kc::models::HttpResponse ollama_envelope(
@@ -113,13 +117,12 @@ TEST_CASE("Ollama settings, schema prompt, and completed runs are audited") {
   CHECK(request_body.at("options").at("temperature") == 0);
   CHECK(request_body.at("format").at("additionalProperties") == false);
   CHECK(request_body.at("format").contains("$defs"));
-  CHECK(request_body.at("format") == kc::domain::contract_schema(
-      kc::domain::JsonContract::article_proposal));
+  CHECK(request_body.at("format").at("$defs").at("citation").at("type") == "integer");
   REQUIRE(request_body.at("messages").size() == 2);
   CHECK(request_body.at("messages")[0].at("role") == "system");
   CHECK(request_body.at("messages")[1].at("content")
             .get<std::string>()
-            .find("pg_01J00000000000000000000000") != std::string::npos);
+            .find("A Markov chain has the Markov property.") != std::string::npos);
 
   kc::storage::Database database(initialized.state_path);
   CHECK(database.scalar_integer("SELECT COUNT(*) FROM model_runs") == 1);
@@ -127,13 +130,13 @@ TEST_CASE("Ollama settings, schema prompt, and completed runs are audited") {
   CHECK(database.scalar_text("SELECT model FROM model_runs") ==
         "fixture-gemma:1b");
   CHECK(database.scalar_text("SELECT prompt_version FROM model_runs") ==
-        "concept-v2");
+        "concept-v3");
   CHECK(database.scalar_text("SELECT status FROM model_runs") == "completed");
   CHECK(database.scalar_text("SELECT request_sha256 FROM model_runs").size() ==
         64);
   CHECK(nlohmann::json::parse(
             database.scalar_text("SELECT response_json FROM model_runs")) ==
-        valid_proposal());
+        nlohmann::json(*result.proposal));
   CHECK(database.scalar_integer(
             "SELECT COUNT(*) FROM model_runs WHERE error_message IS NULL") ==
         1);
@@ -142,6 +145,37 @@ TEST_CASE("Ollama settings, schema prompt, and completed runs are audited") {
   // writes are intentionally reserved for later compiler/writer stages.
   CHECK(database.scalar_integer("SELECT COUNT(*) FROM proposals") == 0);
   CHECK(std::filesystem::is_empty(project_root / "vault"));
+}
+
+TEST_CASE("evidence selectors resolve repeated UTF-8 excerpts at their original byte positions") {
+  kc::test::TemporaryDirectory temporary;
+  const auto root = temporary.path() / "project";
+  static_cast<void>(kc::storage::initialize_project(init_options(root)));
+
+  auto request = generation_request();
+  auto second = request.pages.front();
+  second.page_id.value = "pg_01J11111111111111111111111";
+  const std::string quote = "π ≈ 3.14";
+  second.text = "é\r\n\r\n  " + quote + "\r\n\r\n  " + quote;
+  request.pages.push_back(second);
+  auto draft = valid_proposal();
+  draft["sections"][0]["blocks"][0]["citations"] = {4};
+  draft["related_concepts"][0]["citations"] = {3};
+  auto http = std::make_shared<RecordingHttpClient>();
+  http->next_response = ollama_envelope(draft.dump());
+  kc::models::ModelRunner runner(root, http);
+  const auto result = runner.generate_concept(request);
+  REQUIRE(result.proposal);
+  const auto& last = result.proposal->sections.front().blocks.front().citations.front();
+  const auto& first = result.proposal->related_concepts.front().citations.front();
+  CHECK(last.page_id == second.page_id);
+  CHECK(last.start_char == second.text.rfind(quote));
+  CHECK(last.end_char == second.text.size());
+  CHECK(last.quote == quote);
+  CHECK(first.page_id == second.page_id);
+  CHECK(first.start_char == second.text.find(quote));
+  CHECK(first.end_char == first.start_char + quote.size());
+  CHECK(first.quote == quote);
 }
 
 TEST_CASE("invalid JSON is redacted and cannot create a proposal") {
@@ -204,8 +238,10 @@ TEST_CASE("invalid citations become invalid_response with no proposal") {
   const auto initialized =
       kc::storage::initialize_project(init_options(project_root));
   auto invalid = valid_proposal();
-  invalid["sections"][0]["blocks"][0]["citations"][0]["page_id"] =
-      "pg_01J11111111111111111111111";
+  // ID 1 is the only supplied excerpt. Reject coercion, foreign IDs, and
+  // attempts to supply an already-expanded citation at the model boundary.
+  const auto selector = GENERATE("0", "-1", "2", "1.0", "true", "\"1\"", "{}");
+  invalid["sections"][0]["blocks"][0]["citations"][0] = nlohmann::json::parse(selector);
   auto http = std::make_shared<RecordingHttpClient>();
   http->next_response = ollama_envelope(invalid.dump());
   kc::models::ModelRunner runner(project_root, http);
@@ -264,7 +300,7 @@ TEST_CASE("common invalid contract fixtures remain redacted invalid model respon
       continue;
     }
     CAPTURE(fixture.at("name"));
-    http->next_response = ollama_envelope(kc::test::case_document(fixture).dump());
+    http->next_response = ollama_envelope(kc::test::model_case_document(fixture).dump());
     const auto result = runner.generate_concept(generation_request());
     CHECK(result.status == kc::domain::ModelRunStatus::invalid_response);
     CHECK_FALSE(result.proposal);

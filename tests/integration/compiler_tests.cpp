@@ -75,9 +75,7 @@ class StaticLanguageModel final : public kc::models::LanguageModel {
   std::shared_ptr<ModelState> state_;
 };
 
-nlohmann::json create_proposal(const std::string& page_id,
-                               const std::size_t end_char = 14U,
-                               const std::string_view title = "Markov Chains",
+nlohmann::json create_proposal(const std::string_view title = "Markov Chains",
                                const std::string_view slug = "markov-chains") {
   return {
       {"schema_version", 1},
@@ -95,21 +93,13 @@ nlohmann::json create_proposal(const std::string& page_id,
                   {{{"kind", "paragraph"},
                     {"text", "A Markov chain moves between states."},
                     {"citations",
-                     nlohmann::json::array(
-                         {{{"page_id", page_id},
-                           {"start_char", 2},
-                           {"end_char", end_char},
-                           {"quote", "Markov chain"}}})}}})}}})},
+                     nlohmann::json::array({1})}}})}}})},
       {"related_concepts",
        nlohmann::json::array(
            {{{"title", "Conditional Probability"},
              {"reason", "Transitions use conditional probabilities."},
              {"citations",
-              nlohmann::json::array(
-                  {{{"page_id", page_id},
-                    {"start_char", 2},
-                    {"end_char", end_char},
-                    {"quote", "Markov chain"}}})}}})}};
+              nlohmann::json::array({1})}}})}};
 }
 
 kc::source_import::ImportResult import_and_extract(
@@ -213,7 +203,7 @@ TEST_CASE("equal-basename sources remain selectable through revisions and histor
   // historical page remains reviewable and applicable after A -> B -> A.
   const auto old_page = compiler.select_evidence(
       {.concept_title = "Markov Chains", .source_ids = {a.source.source_id}}).front();
-  state->response = create_proposal(old_page.page_id.value).dump();
+  state->response = create_proposal().dump();
   const auto proposal = compiler.compile(
       {.concept_title = "Markov Chains", .source_ids = {a.source.source_id}});
   const kc::source_import::ImportOptions revision{.source_id = a.source.source_id};
@@ -304,9 +294,6 @@ TEST_CASE("unreviewed OCR cannot reach the model") {
 
   kc::storage::Database database(initialized.state_path);
   const auto version_id = imported.version.source_version_id.value;
-  const auto page_id = database.scalar_text(
-      "SELECT page_id FROM source_pages WHERE source_version_id = '" +
-      version_id + "'");
   database.execute(
       "UPDATE source_pages SET text_status = 'ocr_unreviewed' "
       "WHERE source_version_id = '" +
@@ -331,7 +318,7 @@ TEST_CASE("unreviewed OCR cannot reach the model") {
       "UPDATE source_pages SET text_status = 'reviewed' "
       "WHERE source_version_id = '" +
       version_id + "'");
-  state->response = create_proposal(page_id).dump();
+  state->response = create_proposal().dump();
   const auto compiled = compiler.compile(
       {.concept_title = "Markov Chains",
        .source_ids = {imported.source.source_id}});
@@ -339,7 +326,7 @@ TEST_CASE("unreviewed OCR cannot reach the model") {
   CHECK(state->prompts.size() == 1U);
 }
 
-TEST_CASE("compile stores one pending proposal and normalized citations") {
+TEST_CASE("compile preserves exact multiline citations through persistence and preview") {
   kc::test::TemporaryDirectory temporary;
   const auto project_root = temporary.path() / "project";
   const auto initialized =
@@ -349,11 +336,8 @@ TEST_CASE("compile stores one pending proposal and normalized citations") {
       "A Markov \n chain has the Markov property.\n");
 
   kc::storage::Database database(initialized.state_path);
-  const auto page_id = database.scalar_text(
-      "SELECT page_id FROM source_pages WHERE source_version_id = '" +
-      imported.version.source_version_id.value + "'");
   auto state = std::make_shared<ModelState>();
-  state->response = create_proposal(page_id, 16U).dump();
+  state->response = create_proposal().dump();
   kc::compiler::Compiler compiler(
       project_root, std::make_unique<StaticLanguageModel>(state));
 
@@ -370,16 +354,20 @@ TEST_CASE("compile stores one pending proposal and normalized citations") {
             "SELECT COUNT(*) FROM proposal_citations") == 2);
   CHECK(database.scalar_text(
             "SELECT quote FROM proposal_citations LIMIT 1") ==
-        "Markov chain");
+        "A Markov \n chain has the Markov property.");
   const auto payload = nlohmann::json::parse(
       database.scalar_text("SELECT payload_json FROM proposals"));
   CHECK(payload["sections"][0]["blocks"][0]["citations"][0]["quote"] ==
-        "Markov chain");
+        "A Markov \n chain has the Markov property.");
   CHECK(database.scalar_text("SELECT status FROM model_runs") ==
         "completed");
   CHECK(std::filesystem::is_empty(project_root / "vault"));
   REQUIRE(state->prompts.size() == 1U);
-  CHECK(state->prompts.front().find(page_id) != std::string::npos);
+  CHECK(state->prompts.front().find("A Markov") != std::string::npos);
+
+  kc::vault::VaultWriter writer(project_root);
+  CHECK_NOTHROW(kc::review::ReviewService(project_root).review_proposal(first.proposal_id));
+  CHECK_NOTHROW(writer.preview(first.proposal_id));
 
   // A newer immutable proposal supersedes earlier review work atomically.
   const auto second =
@@ -402,10 +390,7 @@ TEST_CASE("invalid generated blocks remain failed model runs, not proposals") {
       "A Markov chain has the Markov property.\n");
 
   kc::storage::Database database(initialized.state_path);
-  const auto page_id = database.scalar_text(
-      "SELECT page_id FROM source_pages WHERE source_version_id = '" +
-      imported.version.source_version_id.value + "'");
-  auto invalid = create_proposal(page_id);
+  auto invalid = create_proposal();
   invalid["sections"][0]["blocks"][0]["citations"] =
       nlohmann::json::array();
   auto state = std::make_shared<ModelState>();
@@ -442,18 +427,15 @@ TEST_CASE("pending create proposals are superseded per concept") {
       "A Markov chain and Photosynthesis are unrelated examples.\n");
 
   kc::storage::Database database(initialized.state_path);
-  const auto page_id = database.scalar_text(
-      "SELECT page_id FROM source_pages WHERE source_version_id = '" +
-      imported.version.source_version_id.value + "'");
   auto state = std::make_shared<ModelState>();
   kc::compiler::Compiler compiler(
       project_root, std::make_unique<StaticLanguageModel>(state));
 
-  state->response = create_proposal(page_id).dump();
+  state->response = create_proposal().dump();
   static_cast<void>(
       compiler.compile({.concept_title = "Markov Chains"}));
   state->response =
-      create_proposal(page_id, 14U, "Photosynthesis", "photosynthesis")
+      create_proposal("Photosynthesis", "photosynthesis")
           .dump();
   static_cast<void>(
       compiler.compile({.concept_title = "Photosynthesis"}));
@@ -485,10 +467,9 @@ TEST_CASE("canonical concept requests preserve identity through compile apply an
       project_root, temporary.path() / "notes.md",
       "A Markov chain supports a fixture about " + variant.title + ".\n");
   kc::storage::Database database(initialized.state_path);
-  const auto page_id = database.scalar_text("SELECT page_id FROM source_pages");
   auto state = std::make_shared<ModelState>();
   const auto slug = kc::domain::canonical_concept_slug(variant.title);
-  state->response = create_proposal(page_id, 14U, variant.title, slug).dump();
+  state->response = create_proposal(variant.title, slug).dump();
   kc::compiler::Compiler compiler(project_root, std::make_unique<StaticLanguageModel>(state));
   const auto first = compiler.compile({.concept_title = "  " + variant.title + "\t",
                                       .source_ids = {imported.source.source_id}});
@@ -500,7 +481,7 @@ TEST_CASE("canonical concept requests preserve identity through compile apply an
   const auto original_slug = database.scalar_text("SELECT slug FROM articles");
   REQUIRE(original_title == variant.title);
 
-  auto update = create_proposal(page_id, 14U, variant.title, slug);
+  auto update = create_proposal(variant.title, slug);
   update["operation"] = "update_article";
   update["article"]["article_id"] = created.article_id.value;
   state->response = update.dump();
@@ -533,16 +514,15 @@ TEST_CASE("pending creates share canonical Unicode identity without superseding 
   const auto imported = import_and_extract(project_root, temporary.path() / "notes.md",
       "A Markov chain supports a fixture about Café and Biology.\n");
   kc::storage::Database database(initialized.state_path);
-  const auto page_id = database.scalar_text("SELECT page_id FROM source_pages");
   auto state = std::make_shared<ModelState>();
   kc::compiler::Compiler compiler(project_root, std::make_unique<StaticLanguageModel>(state));
-  state->response = create_proposal(page_id, 14U, "Café", "caf").dump();
+  state->response = create_proposal("Café", "caf").dump();
   const auto first = compiler.compile({.concept_title = "Cafe\u0301"});
   kc::vault::VaultWriter writer(project_root);
   kc::test::approve_preview(writer, first.proposal_id);
-  state->response = create_proposal(page_id, 14U, "Biology", "biology").dump();
+  state->response = create_proposal("Biology", "biology").dump();
   const auto unrelated = compiler.compile({.concept_title = "Biology"});
-  state->response = create_proposal(page_id, 14U, "Café", "caf").dump();
+  state->response = create_proposal("Café", "caf").dump();
   const auto second = compiler.compile({.concept_title = "\tCAFÉ "});
   CHECK(second.operation == kc::domain::ProposalOperation::create_article);
   kc::review::ReviewService review(project_root);
@@ -563,8 +543,7 @@ TEST_CASE("distinct-title slug collisions fail before model generation") {
       "A Markov chain supports a fixture about A-B and A B.\n");
   kc::storage::Database database(initialized.state_path);
   auto state = std::make_shared<ModelState>();
-  state->response = create_proposal(database.scalar_text("SELECT page_id FROM source_pages"),
-                                    14U, "A-B", "a-b").dump();
+  state->response = create_proposal("A-B", "a-b").dump();
   kc::compiler::Compiler compiler(project_root, std::make_unique<StaticLanguageModel>(state));
   const auto first = compiler.compile({.concept_title = "A-B"});
   if (apply_first) {
@@ -584,8 +563,7 @@ TEST_CASE("distinct-title slug collisions fail before model generation") {
   CHECK(database.scalar_integer("SELECT COUNT(*) FROM model_runs") == 1);
   CHECK(database.scalar_integer("SELECT COUNT(*) FROM proposals") == 1);
   // A more specific identity is accepted without touching the first proposal.
-  state->response = create_proposal(database.scalar_text("SELECT page_id FROM source_pages"),
-                                    14U, "A B Theory", "a-b-theory").dump();
+  state->response = create_proposal("A B Theory", "a-b-theory").dump();
   const auto distinct = compiler.compile({.concept_title = "A B Theory",
                                         .source_ids = {imported.source.source_id}});
   CHECK(distinct.proposal_id != first.proposal_id);
@@ -655,8 +633,7 @@ TEST_CASE("identity collisions introduced during generation cannot publish a pro
                                        "A Markov chain supports A B.\n"));
   kc::storage::Database database(initialized.state_path);
   auto state = std::make_shared<ModelState>();
-  state->response = create_proposal(database.scalar_text("SELECT page_id FROM source_pages"),
-                                    14U, "A B", "a-b").dump();
+  state->response = create_proposal("A B", "a-b").dump();
   state->during_generation = [&database] {
     database.execute("INSERT INTO articles(article_id,title,slug,vault_path,created_at,updated_at) "
                      "VALUES ('art_01J00000000000000000000000','A-B','a-b','vault/A-B.md','t','t')");
@@ -676,8 +653,7 @@ TEST_CASE("Unicode legacy articles retain their original slug and destination") 
   kc::storage::Database database(initialized.state_path);
   // Use real applied history, then emulate a legacy custom slug/destination.
   auto state = std::make_shared<ModelState>();
-  state->response = create_proposal(database.scalar_text("SELECT page_id FROM source_pages"),
-      14U, "Биология", kc::domain::canonical_concept_slug("Биология")).dump();
+  state->response = create_proposal("Биология", kc::domain::canonical_concept_slug("Биология")).dump();
   kc::compiler::Compiler initial_compiler(project_root, std::make_unique<StaticLanguageModel>(state));
   const auto first = initial_compiler.compile({.concept_title = "Биология"});
   kc::vault::VaultWriter initial_writer(project_root);
@@ -685,8 +661,7 @@ TEST_CASE("Unicode legacy articles retain their original slug and destination") 
   const auto created = initial_writer.apply(first.proposal_id);
   std::filesystem::rename(project_root / created.vault_path, project_root / "vault/Original.md");
   database.execute("UPDATE articles SET slug = 'concept-legacy', vault_path = 'vault/Original.md'");
-  auto payload = create_proposal(database.scalar_text("SELECT page_id FROM source_pages"),
-                                  14U, "Биология", "concept-legacy");
+  auto payload = create_proposal("Биология", "concept-legacy");
   payload["operation"] = "update_article";
   payload["article"]["article_id"] = created.article_id.value;
   state->response = payload.dump();
@@ -746,16 +721,11 @@ TEST_CASE("biology history and programming articles create and update with consi
                                              topic.explanation);
     const kc::compiler::CompileOptions options{.concept_title = topic.title,
                                               .source_ids = {imported.source.source_id}};
-    const auto page = compiler.select_evidence(options).front();
-    auto payload = create_proposal(page.page_id.value, page.text.size(), topic.title,
+    auto payload = create_proposal(topic.title,
                                    kc::domain::canonical_concept_slug(topic.title));
-    const nlohmann::json citation{{"page_id", page.page_id.value}, {"start_char", 0},
-                                  {"end_char", page.text.size()}, {"quote", page.text}};
     payload["sections"][0]["blocks"][0]["text"] = topic.explanation;
-    payload["sections"][0]["blocks"][0]["citations"] = nlohmann::json::array({citation});
     payload["related_concepts"][0]["title"] = topic.related;
     payload["related_concepts"][0]["reason"] = "Connected in these notes.";
-    payload["related_concepts"][0]["citations"] = nlohmann::json::array({citation});
     payload["article"]["aliases"] = nlohmann::json::array({"InitialAlias", "光合成"});
     state->response = payload.dump();
     const auto proposed = compiler.compile(options);
@@ -811,7 +781,7 @@ TEST_CASE("unrenderable generated proposals never reach pending review") {
   static_cast<void>(import_and_extract(root, temporary.path() / "notes.md",
                                        "A Markov chain has the Markov property."));
   kc::storage::Database database(initialized.state_path);
-  auto payload = create_proposal(database.scalar_text("SELECT page_id FROM source_pages"));
+  auto payload = create_proposal();
   if (std::string_view(field) == "heading") payload["sections"][0]["heading"] = "Heading\nSources";
   if (std::string_view(field) == "related") payload["related_concepts"][0]["title"] = "Target|Misleading";
   if (std::string_view(field) == "marker") payload["article"]["aliases"] = {"<!-- kc:managed:end -->"};
@@ -832,10 +802,6 @@ TEST_CASE("common invalid contract fixtures cannot be persisted by the compiler"
                                        "A Markov chain has the Markov property."));
   auto state = std::make_shared<ModelState>();
   kc::compiler::Compiler compiler(root, std::make_unique<StaticLanguageModel>(state));
-  const auto page = compiler.select_evidence({.concept_title = "Markov Chains"}).front();
-  auto base = kc::test::read_json(std::filesystem::path(KC_TEST_FIXTURES_DIR) / "article-proposal.valid.json");
-  base["sections"][0]["blocks"][0]["citations"][0]["page_id"] = page.page_id.value;
-  base["related_concepts"][0]["citations"][0]["page_id"] = page.page_id.value;
   std::size_t invalid_count = 0;
   for (const auto& fixture : kc::test::contract_cases()) {
     if (kc::test::case_contract(fixture) != kc::domain::JsonContract::article_proposal ||
@@ -843,7 +809,7 @@ TEST_CASE("common invalid contract fixtures cannot be persisted by the compiler"
       continue;
     }
     CAPTURE(fixture.at("name"));
-    state->response = base.patch(fixture.at("patches")).dump();
+    state->response = kc::test::model_case_document(fixture).dump();
     try {
       static_cast<void>(compiler.compile({.concept_title = "Markov Chains"}));
       FAIL("invalid output must not enter pending review");
@@ -867,7 +833,7 @@ TEST_CASE("repeated section keys preserve distinct cited blocks through apply") 
                                        "A Markov chain has the Markov property."));
   kc::storage::Database database(initialized.state_path);
   auto state = std::make_shared<ModelState>();
-  auto payload = create_proposal(database.scalar_text("SELECT page_id FROM source_pages"));
+  auto payload = create_proposal();
   auto second = payload["sections"][0];
   second["heading"] = "Another working example";
   second["blocks"][0]["text"] = "A second supported example.";
@@ -914,15 +880,11 @@ struct UpdateFixture {
 
   nlohmann::json contribution(const kc::domain::SourceId& source_id,
       const std::string& text, const std::string& related_title = "Earlier Relationship") {
-    const auto page = compiler.select_evidence({.concept_title = "Markov Chains", .source_ids = {source_id}}).front();
-    auto payload = create_proposal(page.page_id.value);
-    const nlohmann::json citation{{"page_id", page.page_id.value}, {"start_char", 0},
-        {"end_char", page.text.size()}, {"quote", page.text}};
+    REQUIRE(compiler.select_evidence({.concept_title = "Markov Chains", .source_ids = {source_id}}).size() == 1);
+    auto payload = create_proposal();
     payload["sections"][0]["blocks"][0]["text"] = text;
-    payload["sections"][0]["blocks"][0]["citations"] = nlohmann::json::array({citation});
     payload["related_concepts"][0]["title"] = related_title;
     payload["related_concepts"][0]["reason"] = "A supported relationship from these notes.";
-    payload["related_concepts"][0]["citations"] = nlohmann::json::array({citation});
     if (!article_id.value.empty()) {
       payload["operation"] = "update_article";
       payload["article"]["article_id"] = article_id.value;

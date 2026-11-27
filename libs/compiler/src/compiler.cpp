@@ -322,59 +322,6 @@ std::size_t relevance_score(const std::string& source_name,
   return score;
 }
 
-/// Citation comparison permits whitespace variations; persisted quotes use a
-/// single-space canonical representation derived from the cited page bytes.
-std::string normalize_whitespace(const std::string_view text) {
-  std::string normalized;
-  normalized.reserve(text.size());
-  bool pending_space = false;
-  for (const auto character : text) {
-    if (std::isspace(static_cast<unsigned char>(character))) {
-      pending_space = !normalized.empty();
-      continue;
-    }
-    if (pending_space) {
-      normalized.push_back(' ');
-      pending_space = false;
-    }
-    normalized.push_back(character);
-  }
-  return normalized;
-}
-
-void normalize_citation(
-    domain::Citation& citation,
-    const std::unordered_map<std::string, const domain::ExtractedPage*>& pages) {
-  const auto found = pages.find(citation.page_id.value);
-  if (found == pages.end() || citation.start_char >= citation.end_char ||
-      citation.end_char > found->second->text.size()) {
-    return;
-  }
-  citation.quote = normalize_whitespace(found->second->text.substr(
-      citation.start_char, citation.end_char - citation.start_char));
-}
-
-void normalize_proposal_citations(
-    domain::ArticleProposal& proposal,
-    const std::vector<domain::ExtractedPage>& pages) {
-  std::unordered_map<std::string, const domain::ExtractedPage*> page_index;
-  for (const auto& page : pages) {
-    page_index.emplace(page.page_id.value, &page);
-  }
-  for (auto& section : proposal.sections) {
-    for (auto& block : section.blocks) {
-      for (auto& citation : block.citations) {
-        normalize_citation(citation, page_index);
-      }
-    }
-  }
-  for (auto& related : proposal.related_concepts) {
-    for (auto& citation : related.citations) {
-      normalize_citation(citation, page_index);
-    }
-  }
-}
-
 std::string first_issue(const std::vector<domain::ValidationIssue>& issues,
                         const std::string_view fallback) {
   if (issues.empty()) {
@@ -624,7 +571,6 @@ class Compiler::Impl {
     }
 
     auto proposal = *model_result.proposal;
-    normalize_proposal_citations(proposal, request.pages);
     const auto validation = validator_.validate_response(proposal, request);
     if (!validation) {
       mark_model_run_invalid(model_result.run_id, proposal,

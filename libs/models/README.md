@@ -14,10 +14,10 @@ write callback. Provider implementations therefore cannot write vault files.
 `ModelRunner` is the surrounding application service. It:
 
 1. reads the selected provider, base URL, model, and timeout from `kc.json`;
-2. builds the versioned `concept-v1` prompt for the requested concept;
+2. builds the versioned `concept-v3` prompt for the requested concept;
 3. hashes the complete canonical request without persisting prompt/evidence;
 4. invokes the provider;
-5. strictly parses the `ArticleProposal` contract;
+5. resolves request-local excerpt IDs, then parses the `ArticleProposal` contract;
 6. validates every citation against the exact supplied page text; and
 7. writes one terminal `model_runs` audit row.
 
@@ -29,7 +29,7 @@ a pending proposal after page selection and compiler-level validation.
 The adapter posts to `<base_url>/api/chat` with:
 
 - `stream: false`, so one complete JSON envelope is validated;
-- the complete proposal JSON Schema in `format`, compiled from the public schemas;
+- the proposal schema in `format`, with citation items constrained to integer excerpt IDs;
 - the same schema in the prompt to ground smaller local models; and
 - `temperature: 0` for deterministic structured output.
 

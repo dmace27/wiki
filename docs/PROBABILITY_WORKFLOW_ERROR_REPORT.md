@@ -130,6 +130,31 @@ from generation and worked with a small output schema in the pilot.
 Evaluate precision on repeated quotes, Unicode, stale revisions, and
 claims that need multiple spans.
 
+**Implemented and measured on November 27.** Stock `kc compile` now gives
+Gemma numbered excerpts. ModelRunner resolves selected IDs into exact page
+quotes and half-open UTF-8 byte ranges for blocks and related concepts. The
+compiler preserves these bytes through storage and preview. Older proposals
+with whitespace-normalized quotes remain readable.
+
+The rerun used the original pilot's retained sources, extracted pages and
+reviewer corrections in an isolated project, with stock Ollama `gemma3:12b`
+and the same source filters as the baseline. Both create proposals passed
+validation and read-only preview, improving from **0/2 to 2/2**. A separate
+check encoded each stored page and quote as UTF-8 and compared
+`page_bytes[start_char:end_char]` directly with the quote.
+
+| Stock request | Selected pages | Cited physical pages | Exact citation occurrences |
+| --- | ---: | --- | ---: |
+| Birthday Problem, textbook | 7 | 29, 30, 31 | 9/9 |
+| Bayes Rule, corrected Goodnotes | 1 | 16 | 9/9 |
+
+The count covers every stored citation occurrence, including repeated use
+across claims. It measures citation integrity. For example, the Bayes draft
+mentions spam filtering without support in the selected excerpts. Both drafts
+remain pending review. The local [Birthday Problem preview](../out/citation-validation/birthday-preview.json)
+and [Bayes Rule preview](../out/citation-validation/bayes-preview.json) include
+the generated claims and their evidence.
+
 ### 6. Full proposal generation was brittle and slow
 
 **Observed.** A first bridge variant returned an invalid evidence selector,

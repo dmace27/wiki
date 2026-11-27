@@ -76,16 +76,16 @@ Validation requirements:
 3. The whitespace-normalized page substring and `quote` must match.
 4. Each generated block must contain at least one valid citation.
 
-The local model boundary treats offsets as byte offsets into the UTF-8 string
-stored in SQLite. A model response is `invalid_response` when its JSON shape is
-invalid, a citation references a page outside the supplied evidence, an offset
-is out of bounds, or its whitespace-normalized quote does not match the page
-substring. Invalid output never becomes a proposal.
+The application numbers excerpts from the selected pages for each request.
+The model returns excerpt IDs in each block and related concept's citations
+array. ModelRunner checks the IDs and expands them into exact quotes and
+half-open byte ranges in the original UTF-8 page text. Malformed or unknown
+IDs fail validation before a proposal can enter review.
 
 ## Article proposal schema
 
-The LLM returns this proposal. It cannot request paths, Markdown, commands, or
-arbitrary operations.
+The compiler stores the expanded proposal. The generated content is limited
+to the supported article operations and fields.
 
 The authoritative schema is [article-proposal.schema.json](../schemas/article-proposal.schema.json).
 See [Strict JSON contracts](JSON_CONTRACTS.md) for numeric bounds, exact IDs,

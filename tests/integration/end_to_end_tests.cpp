@@ -95,11 +95,7 @@ class StaticLanguageModel final : public kc::models::LanguageModel {
   std::string response_;
 };
 
-nlohmann::json proposal_for(const std::string& page_id) {
-  const auto citation = nlohmann::json{{"page_id", page_id},
-                                      {"start_char", 0},
-                                      {"end_char", 13},
-                                      {"quote", "Markov chains"}};
+nlohmann::json proposal_for() {
   return {
       {"schema_version", 1},
       {"operation", "create_article"},
@@ -115,12 +111,12 @@ nlohmann::json proposal_for(const std::string& page_id) {
               nlohmann::json::array(
                   {{{"kind", "paragraph"},
                     {"text", "Markov chains move between states."},
-                    {"citations", nlohmann::json::array({citation})}}})}}})},
+                    {"citations", nlohmann::json::array({1})}}})}}})},
       {"related_concepts",
        nlohmann::json::array(
            {{{"title", "Conditional Probability"},
              {"reason", "Transitions are conditional on the current state."},
-             {"citations", nlohmann::json::array({citation})}}})}};
+             {"citations", nlohmann::json::array({1})}}})}};
 }
 
 }  // namespace
@@ -161,7 +157,7 @@ TEST_CASE("import through apply produces a searchable source-linked article") {
 
   kc::compiler::Compiler compiler(
       project_root, std::make_unique<StaticLanguageModel>(
-                        proposal_for(correction.page_id.value).dump()));
+                        proposal_for().dump()));
   const auto compiled =
       compiler.compile({.concept_title = "Markov Chains"});
   CHECK(compiled.selected_page_count == 1U);

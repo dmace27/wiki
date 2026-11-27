@@ -17,8 +17,8 @@ For any requested concept, evidence selection:
   ID, page number, and page ID.
 
 `Compiler::compile` sends that ordered evidence to `ModelRunner`, which strictly
-parses and validates the model response. Valid citation quotes are canonicalized
-from their exact UTF-8 byte spans by trimming and collapsing whitespace. The
+resolves model-selected excerpt IDs and validates the expanded proposal.
+Each generated citation preserves the exact bytes of its source excerpt. The
 compiler then creates the immutable pending proposal and all normalized
 `proposal_citations` plus all selected `proposal_evidence` in one SQLite
 transaction. Page revisions, exact bytes/status, current source versions, and
@@ -26,8 +26,7 @@ retained source/image hashes are rechecked under the publication write lock.
 Changed evidence rejects publication before any pending work is superseded. A newer proposal supersedes
 older pending or approved work for the same article.
 
-Invalid JSON, missing block citations, foreign page IDs, invalid byte offsets,
-and quote mismatches remain `invalid_response` model runs. None can create a
+Invalid JSON, missing citations, unknown excerpt IDs, and model-supplied citation objects remain `invalid_response` model runs. None can create a
 proposal, and compilation never changes the vault.
 
 Concept lookup, pending supersession, and collision checks share the

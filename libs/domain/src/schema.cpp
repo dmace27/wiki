@@ -14,8 +14,8 @@ namespace {
 
 using Json = nlohmann::json;
 
-/// Resolve the one external reference in the public proposal schema. Both
-/// standalone validation and Ollama receive the same constraints.
+/// Resolve the one external reference in the public proposal schema. The model prompt specializes
+/// the embedded citation definition for its request-local excerpt IDs.
 void embed_citation(Json& node) {
   if (node.is_object()) {
     if (node.value("$ref", "") == "citation.schema.json") {

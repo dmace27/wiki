@@ -342,25 +342,6 @@ bool has_visible_text(const std::string_view text) {
   });
 }
 
-/// Match the citation contract by trimming and collapsing ASCII whitespace.
-std::string normalize_whitespace(const std::string_view text) {
-  std::string normalized;
-  normalized.reserve(text.size());
-  bool pending_space = false;
-  for (const auto character : text) {
-    if (std::isspace(static_cast<unsigned char>(character))) {
-      pending_space = !normalized.empty();
-      continue;
-    }
-    if (pending_space) {
-      normalized.push_back(' ');
-      pending_space = false;
-    }
-    normalized.push_back(character);
-  }
-  return normalized;
-}
-
 }  // namespace
 
 ReviewService::ReviewService(std::filesystem::path project_root)
@@ -670,7 +651,7 @@ ProposalReview ReviewService::review_proposal(
       const auto cited_text = evidence.extracted_text.substr(
           evidence.citation.start_char,
           evidence.citation.end_char - evidence.citation.start_char);
-      if (normalize_whitespace(cited_text) != evidence.citation.quote) {
+      if (!domain::matches_stored_quote(cited_text, evidence.citation.quote)) {
         throw ReviewError(
             ReviewErrorKind::state_error,
             "proposal citation quote no longer matches extracted page text");

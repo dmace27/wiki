@@ -39,6 +39,23 @@ inline nlohmann::json case_document(const nlohmann::json& fixture) {
   return base.patch(fixture.at("patches"));
 }
 
+/// Keep each injected defect intact while expressing the fixture's other,
+/// valid citations as selectors for the model's single evidence excerpt.
+inline nlohmann::json model_case_document(const nlohmann::json& fixture) {
+  auto document = case_document(fixture);
+  const auto citation = read_json(std::filesystem::path(KC_TEST_FIXTURES_DIR) /
+                                  "article-proposal.valid.json")
+                            .at("related_concepts").at(0).at("citations").at(0);
+  for (const auto* path : {"/sections/0/blocks/0/citations/0",
+                           "/related_concepts/0/citations/0"}) {
+    const nlohmann::json::json_pointer pointer(path);
+    if (document.contains(pointer) && document.at(pointer) == citation) {
+      document.at(pointer) = 1;
+    }
+  }
+  return document;
+}
+
 inline bool parses_contract(const domain::JsonContract contract,
                             const nlohmann::json& document) {
   switch (contract) {

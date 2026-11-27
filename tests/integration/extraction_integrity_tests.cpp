@@ -81,16 +81,23 @@ struct Fixture {
 
 class Model final : public kc::models::LanguageModel {
  public:
-  std::string page_id;
   std::function<void()> during_generation;
-  explicit Model(std::string id) : page_id(std::move(id)) {}
   std::string_view provider_name() const noexcept override { return "integrity-model"; }
   std::string_view model_name() const noexcept override { return "fixture"; }
   kc::models::LanguageModelResponse generate(
-      const kc::models::LanguageModelRequest&) override {
+      const kc::models::LanguageModelRequest& request) override {
     if (during_generation) during_generation();
-    const nlohmann::json citation{{"page_id", page_id}, {"start_char", 2},
-        {"end_char", 14}, {"quote", "Markov chain"}};
+    // Select the notes excerpt even when another source ranks first.
+    const auto start = request.user_prompt.find("Evidence excerpts:\n") +
+                       std::string_view("Evidence excerpts:\n").size();
+    const auto excerpts = nlohmann::json::parse(request.user_prompt.substr(
+        start, request.user_prompt.find("\n\n", start) - start));
+    auto citation = excerpts.front().at("id");
+    for (const auto& excerpt : excerpts) {
+      if (excerpt.at("text") == "A Markov chain has states.") {
+        citation = excerpt.at("id");
+      }
+    }
     const nlohmann::json proposal{
         {"schema_version", 1}, {"operation", "create_article"},
         {"article", {{"title", "Markov Chains"}, {"slug", "markov-chains"},
@@ -107,7 +114,7 @@ class Model final : public kc::models::LanguageModel {
 
 kc::compiler::CompileResult compile(Fixture& fixture,
                                     std::function<void()> during = {}) {
-  auto model = std::make_unique<Model>(fixture.page.page_id.value);
+  auto model = std::make_unique<Model>();
   model->during_generation = std::move(during);
   return kc::compiler::Compiler(fixture.root, std::move(model)).compile(
       {.concept_title = "Markov Chains"});

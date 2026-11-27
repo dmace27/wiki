@@ -261,7 +261,11 @@ ModelRunResult ModelRunner::generate_concept(
     throw ModelError(ModelErrorKind::invalid_request, detail);
   }
 
-  const auto prompt = detail::build_concept_prompt(request);
+  const auto catalog = detail::build_evidence_catalog(request);
+  if (catalog.empty()) {
+    throw ModelError(ModelErrorKind::invalid_request, "selected pages contain no citable excerpts");
+  }
+  const auto prompt = detail::build_concept_prompt(request, catalog);
   const auto hash = request_hash(*language_model_, prompt);
   const auto run_id = domain::generate_run_id();
   const auto started_at = utc_now();
@@ -302,7 +306,9 @@ ModelRunResult ModelRunner::generate_concept(
         .issues = issues};
   }
 
-  const auto parsed = domain::parse_article_proposal(response_document);
+  auto resolution = detail::resolve_evidence_ids(response_document, catalog);
+  auto parsed = resolution ? domain::parse_article_proposal(response_document)
+                           : domain::ParseResult<domain::ArticleProposal>{.issues = std::move(resolution.issues)};
   if (!parsed) {
     record_model_run(
         state_path, run_id, language_model_->provider_name(),

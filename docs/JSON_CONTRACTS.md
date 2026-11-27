@@ -9,8 +9,8 @@ The files under [`schemas/`](../schemas/) are the structural source of truth.
 CMake compiles their contents into the domain library and watches them for
 changes. Installed executables need no developer source path to read them.
 `contract_schema()` exposes these same schemas. The model prompt uses the
-article schema with its citation reference embedded under `$defs`, without
-maintaining a separate handwritten prompt schema.
+article schema with its citation definition replaced by an integer evidence ID.
+ModelRunner expands these IDs before parsing the public proposal contract.
 
 All `parse_*` functions and nlohmann `from_json` conversion hooks perform the
 same sequence: check numeric primitives and bounds, validate schema shape,

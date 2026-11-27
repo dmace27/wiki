@@ -1,6 +1,7 @@
 #include "concept_prompt.hpp"
 
-#include "kc/domain/types.hpp"
+#include "kc/domain/json.hpp"
+#include "kc/domain/markdown.hpp"
 #include "kc/domain/schema.hpp"
 #include "kc/models/concept.hpp"
 
@@ -9,18 +10,87 @@
 #include <string>
 
 namespace kc::models::detail {
-LanguageModelRequest build_concept_prompt(
-    const ProposalGenerationRequest& request) {
-  const auto& schema = domain::contract_schema(domain::JsonContract::article_proposal);
 
-  // Encode evidence as JSON inside the prompt. This preserves page IDs and
-  // newlines exactly and avoids ambiguous hand-written page delimiters.
-  auto evidence = nlohmann::json::array();
+EvidenceCatalog build_evidence_catalog(const ProposalGenerationRequest& request) {
+  EvidenceCatalog catalog;
   for (const auto& page : request.pages) {
-    evidence.push_back({
-        {"page_id", page.page_id.value},
-        {"page_number", page.page_number},
-        {"text", page.text}});
+    // Group consecutive lines into short excerpts. Work in original byte
+    // positions so repeated text, CRLF, and multibyte characters round-trip.
+    const auto& text = page.text;
+    std::size_t begin = 0;
+    std::size_t end = 0;
+    auto flush = [&] {
+      if (begin < end) {
+        catalog.push_back({page.page_id, begin, end, text.substr(begin, end - begin)});
+      }
+      begin = end;
+    };
+    for (std::size_t pos = 0; pos < text.size();) {
+      const auto newline = text.find('\n', pos);
+      const auto limit = newline == std::string::npos ? text.size() : newline;
+      const std::string_view line(text.data() + pos, limit - pos);
+      const auto first = line.find_first_not_of(" \t\r");
+      if (first == std::string_view::npos || !domain::validate_plain_text(line, false)) {
+        flush();
+      } else {
+        const auto last = pos + line.find_last_not_of(" \t\r") + 1;
+        if (last - begin > 600U) {
+          flush();
+        }
+        if (begin == end) {
+          begin = pos + first;
+        }
+        end = last;
+      }
+      pos = newline == std::string::npos ? limit : newline + 1;
+    }
+    flush();
+  }
+  return catalog;
+}
+
+domain::ValidationResult resolve_evidence_ids(nlohmann::json& document,
+                                              const EvidenceCatalog& catalog) {
+  domain::ValidationResult result;
+  auto resolve = [&](nlohmann::json& owner, const std::string& path) {
+    if (!owner.contains("citations") || !owner.at("citations").is_array()) {
+      return;  // Missing and malformed arrays are rejected by the proposal parser.
+    }
+    for (auto& [index, id] : owner.at("citations").items()) {
+      if (!id.is_number_unsigned() || id.get<std::uint64_t>() == 0 ||
+          id.get<std::uint64_t>() > catalog.size()) {
+        result.issues.push_back({path + "/citations/" + index,
+                                 "expected an evidence ID supplied in this request"});
+      } else {
+        id = catalog.at(id.get<std::size_t>() - 1);
+      }
+    }
+  };
+  if (document.contains("sections") && document.at("sections").is_array()) {
+    for (auto& [i, section] : document.at("sections").items()) {
+      if (section.contains("blocks") && section.at("blocks").is_array()) {
+        for (auto& [j, block] : section.at("blocks").items()) {
+          resolve(block, "/sections/" + i + "/blocks/" + j);
+        }
+      }
+    }
+  }
+  if (document.contains("related_concepts") && document.at("related_concepts").is_array()) {
+    for (auto& [i, related] : document.at("related_concepts").items()) {
+      resolve(related, "/related_concepts/" + i);
+    }
+  }
+  return result;
+}
+
+LanguageModelRequest build_concept_prompt(
+    const ProposalGenerationRequest& request, const EvidenceCatalog& catalog) {
+  auto schema = domain::contract_schema(domain::JsonContract::article_proposal);
+  schema["$defs"]["citation"] = {{"type", "integer"}, {"minimum", 1},
+                                  {"maximum", catalog.size()}};
+  auto evidence = nlohmann::json::array();
+  for (const auto& span : catalog) {
+    evidence.push_back({{"id", evidence.size() + 1}, {"text", span.quote}});
   }
 
   nlohmann::json target{
@@ -73,11 +143,11 @@ LanguageModelRequest build_concept_prompt(
         "removed approved claims alongside replacement claims.\n\n";
   }
   user_prompt += "Target:\n" + target.dump(2) + "\n\n";
-  user_prompt += "Evidence pages:\n" + evidence.dump(2) + "\n\n";
+  user_prompt += "Evidence excerpts:\n" + evidence.dump() + "\n\n";
   user_prompt +=
-      "Citation offsets are zero-based byte offsets into the corresponding "
-      "page text. `quote` must match that substring after whitespace "
-      "normalization. Do not cite a page that is not listed above.\n\n";
+      "For each block and related concept, put the integer IDs of the "
+      "supporting excerpts in its citations array. Choose the smallest set of "
+      "listed IDs that directly supports the claim.\n\n";
   // Ollama recommends including the schema in the prompt as well as the
   // structured-output `format` field; doing both improves small local models.
   user_prompt += "Required JSON schema:\n" + schema.dump(2);

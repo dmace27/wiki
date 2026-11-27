@@ -7,6 +7,7 @@
 #include "kc/domain/id.hpp"
 #include "kc/domain/concept.hpp"
 #include "kc/domain/path.hpp"
+#include "kc/domain/text.hpp"
 #include "kc/domain/json.hpp"
 #include "kc/domain/markdown.hpp"
 #include "kc/import/sha256.hpp"
@@ -321,24 +322,6 @@ std::optional<ArticleRecord> load_article(sqlite3 *connection,
                        .vault_path = domain::path_from_utf8(statement.text(3))};
 }
 
-std::string normalize_whitespace(const std::string_view text) {
-  std::string normalized;
-  normalized.reserve(text.size());
-  bool pending_space = false;
-  for (const auto character : text) {
-    if (std::isspace(static_cast<unsigned char>(character))) {
-      pending_space = !normalized.empty();
-      continue;
-    }
-    if (pending_space) {
-      normalized.push_back(' ');
-      pending_space = false;
-    }
-    normalized.push_back(character);
-  }
-  return normalized;
-}
-
 /// Serialize a normalized citation row into an unambiguous set key.
 std::string citation_key(const std::string_view section_key,
                          const std::size_t block_index,
@@ -405,7 +388,7 @@ CitationState load_citation_state(sqlite3 *connection,
     const auto page_text = statement.text(7);
     const auto quote = statement.text(5);
     if (start >= end || end > page_text.size() ||
-        normalize_whitespace(page_text.substr(start, end - start)) != quote) {
+        !domain::matches_stored_quote(std::string_view(page_text).substr(start, end - start), quote)) {
       throw VaultError(
           VaultErrorKind::validation_failed,
           "normalized proposal citation no longer matches its page");

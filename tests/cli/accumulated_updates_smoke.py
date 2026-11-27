@@ -24,16 +24,11 @@ class ModelHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         prompt = request["messages"][-1]["content"]
-        target = json.loads(prompt.split("Target:\n", 1)[1].split("\n\nEvidence pages:", 1)[0])
-        page = json.loads(prompt.split("Evidence pages:\n", 1)[1].split("\n\nCitation offsets", 1)[0])[0]
+        target = json.loads(prompt.split("Target:\n", 1)[1].split("\n\nEvidence excerpts:", 1)[0])
+        page = json.loads(prompt.split("Evidence excerpts:\n", 1)[1].split("\n\nFor each block", 1)[0])[0]
         assert self.path == "/api/chat"
         assert request["stream"] is False
-        citation = {
-            "page_id": page["page_id"],
-            "start_char": 0,
-            "end_char": len(page["text"].encode("utf-8")),
-            "quote": page["text"].strip(),
-        }
+        citation = page["id"]
         semester = "A" if "SemesterA" in page["text"] else "B"
         article = {"title": target["concept"], "slug": target["slug"], "aliases": []}
         if "article_id" in target:
