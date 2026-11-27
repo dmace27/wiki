@@ -69,6 +69,7 @@ ValidationResult validate(const ExtractedPage& page) {
   require(is_valid_id(page.page_id.value, "pg_"), result, "/page_id", "must be a pg_ ULID");
   require(is_valid_id(page.source_version_id.value, "ver_"), result, "/source_version_id", "must be a ver_ ULID");
   require(!to_string(page.text_status).empty(), result, "/text_status", "must be a supported text status");
+  require(!to_string(page.extraction_method).empty(), result, "/extraction_method", "must be a supported extraction method");
   require(page.page_number >= 1U, result, "/page_number", "must be at least 1");
   if (page.image_path) {
     require(is_project_relative(*page.image_path), result, "/image_path", "must be project-relative");
@@ -162,6 +163,27 @@ std::string_view to_string(const TextStatus value) {
     case TextStatus::failed: return "failed";
   }
   return "";
+}
+
+std::string_view to_string(const ExtractionMethod value) {
+  switch (value) {
+    case ExtractionMethod::unknown: return "unknown";
+    case ExtractionMethod::native: return "native";
+    case ExtractionMethod::ocr: return "ocr";
+  }
+  return {};
+}
+
+ExtractionMethod parse_extraction_method(const std::string_view value) {
+  if (value == "unknown") return ExtractionMethod::unknown;
+  if (value == "native") return ExtractionMethod::native;
+  if (value == "ocr") return ExtractionMethod::ocr;
+  throw std::invalid_argument("unknown extraction method");
+}
+
+bool needs_extraction_review(const TextStatus status, const bool require_review) {
+  return status == TextStatus::ocr_unreviewed ||
+         (require_review && status == TextStatus::native);
 }
 
 std::string_view to_string(const ProposalOperation value) {

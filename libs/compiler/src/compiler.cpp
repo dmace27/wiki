@@ -153,7 +153,8 @@ nlohmann::json evidence_snapshot(const Statement& row) {
           {"source_id", row.text(6)}, {"source_name", row.text(7)},
           {"revision", row.integer(8)}, {"text_sha256", row.text(9)},
           {"image_sha256", row.text(10)}, {"stored_path", row.text(11)},
-          {"source_sha256", row.text(12)}};
+          {"source_sha256", row.text(12)}, {"extraction_method", row.text(13)},
+          {"require_review", row.integer(14)}};
 }
 
 struct CandidatePage {
@@ -450,7 +451,8 @@ class Compiler::Impl {
           database.native_handle(),
           "SELECT p.page_id, p.source_version_id, p.page_number, "
           "p.image_path, p.text, p.text_status, s.source_id, s.display_name, "
-          "p.evidence_revision, p.text_sha256, p.image_sha256, v.stored_path, v.sha256 "
+          "p.evidence_revision, p.text_sha256, p.image_sha256, v.stored_path, v.sha256, "
+          "p.extraction_method, p.require_review "
           "FROM source_pages p "
           "JOIN source_versions v "
           "ON v.source_version_id = p.source_version_id "
@@ -470,11 +472,10 @@ class Compiler::Impl {
         }
         const auto status = parse_text_status(statement.text(5));
         const auto text = statement.text(4);
-        // Native extraction is usable immediately, while OCR must cross the
-        // explicit human-review boundary before any text reaches the model.
-        const auto model_ready = status == domain::TextStatus::native ||
-                                 status == domain::TextStatus::reviewed;
-        if (!model_ready || text.empty()) {
+        const auto require_review = statement.integer(14) != 0;
+        // A source filter narrows selection but does not grant review.
+        if (status == domain::TextStatus::failed || text.empty() ||
+            domain::needs_extraction_review(status, require_review)) {
           continue;
         }
 
@@ -484,7 +485,9 @@ class Compiler::Impl {
                      .page_number =
                          static_cast<std::uint32_t>(statement.integer(2)),
                      .text = text,
-                     .text_status = status},
+                     .text_status = status,
+                     .extraction_method = domain::parse_extraction_method(statement.text(13)),
+                     .require_review = require_review},
             .source_id = source_id,
             .source_name = statement.text(7)};
         if (!statement.is_null(3)) {
@@ -796,7 +799,7 @@ class Compiler::Impl {
     Statement row(database.native_handle(),
         "SELECT p.page_id, p.source_version_id, p.page_number, p.image_path, "
         "p.text, p.text_status, s.source_id, s.display_name, p.evidence_revision, "
-        "p.text_sha256, p.image_sha256, v.stored_path, v.sha256 "
+        "p.text_sha256, p.image_sha256, v.stored_path, v.sha256, p.extraction_method, p.require_review "
         "FROM source_pages p JOIN source_versions v ON v.source_version_id = p.source_version_id "
         "JOIN sources s ON s.source_id = v.source_id WHERE p.page_id IN "
         "(SELECT pc.page_id FROM proposal_citations pc JOIN apply_runs r "
@@ -821,7 +824,10 @@ class Compiler::Impl {
       domain::ExtractedPage page{.page_id = {row.text(0)},
           .source_version_id = {row.text(1)},
           .page_number = static_cast<std::uint32_t>(row.integer(2)),
-          .text = row.text(4), .text_status = parse_text_status(row.text(5))};
+          .text = row.text(4),
+          .text_status = parse_text_status(row.text(5)),
+          .extraction_method = domain::parse_extraction_method(row.text(13)),
+          .require_review = row.integer(14) != 0};
       if (!row.is_null(3)) page.image_path = domain::path_from_utf8(row.text(3));
       snapshots.emplace(page.page_id.value, std::move(snapshot));
       pages.push_back(std::move(page));
@@ -862,7 +868,7 @@ class Compiler::Impl {
         Statement page(database.native_handle(),
             "SELECT p.page_id, p.source_version_id, p.page_number, p.image_path, "
             "p.text, p.text_status, s.source_id, s.display_name, p.evidence_revision, "
-            "p.text_sha256, p.image_sha256, v.stored_path, v.sha256 "
+            "p.text_sha256, p.image_sha256, v.stored_path, v.sha256, p.extraction_method, p.require_review "
             "FROM source_pages p JOIN source_versions v ON v.source_version_id = p.source_version_id "
             "JOIN sources s ON s.source_id = v.source_id WHERE p.page_id = ?" + freshness);
         page.bind_text(1, page_id);

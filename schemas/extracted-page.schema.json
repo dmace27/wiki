@@ -43,6 +43,12 @@
         "failed"
       ]
     },
+    "extraction_method": {
+      "enum": ["unknown", "native", "ocr"]
+    },
+    "require_review": {
+      "type": "boolean"
+    },
     "language": {
       "type": "string",
       "default": "en",

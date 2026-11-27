@@ -124,10 +124,10 @@ domain::ValidationResult ProposalValidator::validate_request(
   for (std::size_t index = 0; index < request.pages.size(); ++index) {
     const auto path = "/pages/" + std::to_string(index);
     append_issues(result, domain::validate(request.pages[index]), path);
-    if (request.pages[index].text_status ==
-        domain::TextStatus::ocr_unreviewed) {
+    if (domain::needs_extraction_review(request.pages[index].text_status,
+                                        request.pages[index].require_review)) {
       add_issue(result, path + "/text_status",
-                "OCR evidence must be reviewed before model use");
+                "extracted evidence must be reviewed before model use");
     } else if (request.pages[index].text_status ==
                domain::TextStatus::failed) {
       add_issue(result, path + "/text_status",

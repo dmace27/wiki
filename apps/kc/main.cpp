@@ -150,7 +150,10 @@ nlohmann::json extraction_success_json(
          {"page_number", page.page_number},
          {"image_path", std::move(image_path)},
          {"text", page.text},
-         {"text_status", kc::domain::to_string(page.text_status)}});
+         {"text_status", kc::domain::to_string(page.text_status)},
+         {"extraction_method", kc::domain::to_string(page.extraction_method)},
+         {"needs_review", kc::domain::needs_extraction_review(
+                              page.text_status, page.require_review)}});
   }
   return {
       {"ok", true},
@@ -224,7 +227,10 @@ nlohmann::json extraction_review_success_json(
                      {"image_absolute_path", page.image_path ? nlohmann::json(kc::domain::path_to_utf8(std::filesystem::absolute(project_root / *page.image_path))) : nlohmann::json(nullptr)},
                      {"open_image_command", page.image_path ? nlohmann::json(project_command(project_root) + " review extraction " + review.source_id.value + " --page " + std::to_string(page.page_number) + " --open-image") : nlohmann::json(nullptr)},
                      {"text", page.text},
-                     {"text_status", kc::domain::to_string(page.text_status)}});
+                     {"text_status", kc::domain::to_string(page.text_status)},
+                     {"extraction_method", kc::domain::to_string(page.extraction_method)},
+                     {"needs_review", kc::domain::needs_extraction_review(
+                                          page.text_status, page.require_review)}});
   }
 
   nlohmann::json corrected = nullptr;
@@ -665,10 +671,20 @@ int main(const int argc, char** argv) {
   extract_command->fallthrough();
   std::string extract_source_id;
   bool force_extraction = false;
+  kc::extraction::ExtractionReviewOverride review_override;
   extract_command->add_option("SOURCE_ID", extract_source_id, "Imported source ID")
       ->required();
   extract_command->add_flag(
       "--force", force_extraction, "Replace existing extraction state");
+  auto* all_review_pages = extract_command->add_flag(
+      "--require-review", review_override.all_pages,
+      "Require manual review of extracted text for the entire PDF");
+  extract_command->add_option(
+      "--review-page", review_override.page_numbers,
+      "Require manual review for this physical PDF page (repeatable)")
+      ->type_size(1)
+      ->check(CLI::PositiveNumber)
+      ->excludes(all_review_pages);
 
   auto* compile_command = app.add_subcommand(
       "compile", "Select evidence and create a validated pending proposal");
@@ -962,7 +978,16 @@ int main(const int argc, char** argv) {
 
       kc::extraction::Extractor extractor(project);
       const auto result = extractor.extract(
-          kc::domain::SourceId{extract_source_id}, force_extraction);
+          kc::domain::SourceId{extract_source_id}, force_extraction, review_override);
+      if (!json_output && !quiet) {
+        const auto pending = std::ranges::count_if(result.pages, [](const auto& page) {
+          return kc::domain::needs_extraction_review(page.text_status, page.require_review);
+        });
+        if (pending > 0) {
+          std::cout << pending << " page(s) need review before compilation. "
+                    << "Run 'kc review extraction " << result.source_id.value << "'.\n";
+        }
+      }
       if (result.failed_pages != 0U) {
         if (json_output) {
           std::cout << extraction_failure_json(result).dump() << '\n';
@@ -1079,7 +1104,12 @@ int main(const int argc, char** argv) {
             continue;
           }
           std::cout << "\nPage " << page.page_number << " ["
-                    << kc::domain::to_string(page.text_status) << "]\n"
+                    << kc::domain::to_string(page.text_status);
+          if (kc::domain::needs_extraction_review(page.text_status, page.require_review)) {
+            std::cout << ", needs review";
+          }
+          std::cout << "]\n"
+                    << "Extraction method: " << kc::domain::to_string(page.extraction_method) << '\n'
                     << "Image: "
                     << (page.image_path ? kc::domain::path_to_utf8(std::filesystem::absolute(project / *page.image_path))
                                         : "unavailable for this source")

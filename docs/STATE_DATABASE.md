@@ -83,6 +83,11 @@ one FULL-synchronous SQLite transaction. Accumulation uses this active pointer
 rather than assuming the latest apply row remains active after a restore.
 The private filesystem journal is published before mutation, and project-open
 recovery checks its SQLite commit marker to choose rollback versus cleanup.
+
+Migration `008_extraction_review_override.sql` records each page's extraction
+method and explicit review policy independently from its reviewed status.
+Existing native and unreviewed OCR rows retain their known method. Older
+reviewed rows keep their review and record the method as unknown.
 See [durable apply, recovery and reviewed restoration](APPLY_RECOVERY.md).
 
 ## Initial migration

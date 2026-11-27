@@ -39,6 +39,7 @@ using Sha256 = std::string;
 
 enum class SourceKind { pdf, markdown, text };
 enum class TextStatus { native, ocr_unreviewed, reviewed, failed };
+enum class ExtractionMethod { unknown, native, ocr };
 enum class ExtractionStatus { running, completed, failed };
 enum class ModelRunStatus { completed, invalid_response, failed };
 enum class ProposalOperation { create_article, update_article };
@@ -128,6 +129,9 @@ struct ExtractedPage {
   std::string text;
   TextStatus text_status{TextStatus::failed};
   std::string language{"en"};
+  ExtractionMethod extraction_method{ExtractionMethod::unknown};
+  /// Explicit policy that survives re-extraction. Review applies to one revision.
+  bool require_review{false};
 };
 
 struct Citation {
@@ -207,6 +211,9 @@ struct ValidationResult {
 /// Convert enum values to the exact snake_case strings used by JSON and SQLite.
 [[nodiscard]] std::string_view to_string(SourceKind value);
 [[nodiscard]] std::string_view to_string(TextStatus value);
+[[nodiscard]] std::string_view to_string(ExtractionMethod value);
+[[nodiscard]] ExtractionMethod parse_extraction_method(std::string_view value);
+[[nodiscard]] bool needs_extraction_review(TextStatus status, bool require_review);
 [[nodiscard]] std::string_view to_string(ProposalOperation value);
 [[nodiscard]] std::string_view to_string(ProposalStatus value);
 [[nodiscard]] std::string_view to_string(SectionKey value);

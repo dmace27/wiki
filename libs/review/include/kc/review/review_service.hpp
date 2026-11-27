@@ -46,6 +46,8 @@ struct ExtractionReviewPage {
   std::optional<domain::Sha256> image_sha256;
   std::string text;
   domain::TextStatus text_status{domain::TextStatus::failed};
+  domain::ExtractionMethod extraction_method{domain::ExtractionMethod::unknown};
+  bool require_review{false};
 };
 
 /// Reviewable extraction state for the latest immutable source version.

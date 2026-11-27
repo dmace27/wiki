@@ -388,7 +388,8 @@ ExtractionReview ReviewService::review_extraction(
     }
     Statement statement(
         database.native_handle(),
-        "SELECT page_id, page_number, image_path, text, text_status, text_sha256, image_sha256 "
+        "SELECT page_id, page_number, image_path, text, text_status, text_sha256, image_sha256, "
+        "extraction_method, require_review "
         "FROM source_pages WHERE source_version_id = ? AND is_current = 1 ORDER BY page_number");
     statement.bind_text(1, source.version_id.value);
 
@@ -401,7 +402,9 @@ ExtractionReview ReviewService::review_extraction(
           .page_id = {statement.text(0)},
           .page_number = static_cast<std::uint32_t>(statement.integer(1)),
           .text = statement.text(3),
-          .text_status = parse_text_status(statement.text(4))};
+          .text_status = parse_text_status(statement.text(4)),
+          .extraction_method = domain::parse_extraction_method(statement.text(7)),
+          .require_review = statement.integer(8) != 0};
       if (!statement.is_null(2)) {
         page.image_path = domain::path_from_utf8(statement.text(2));
         if (!statement.is_null(6)) page.image_sha256 = statement.text(6);
@@ -502,9 +505,9 @@ PageCorrectionResult ReviewService::correct_page_text(
       static_cast<void>(retire.step());
       Statement copy(database.native_handle(),
           "INSERT INTO source_pages(page_id,source_version_id,page_number,image_path,text,text_status,"
-          "text_sha256,image_sha256,evidence_revision,supersedes_page_id) "
+          "text_sha256,image_sha256,evidence_revision,supersedes_page_id,extraction_method,require_review) "
           "SELECT ?,source_version_id,page_number,image_path,text,text_status,text_sha256,image_sha256,"
-          "evidence_revision, page_id FROM source_pages WHERE page_id = ?");
+          "evidence_revision,page_id,extraction_method,require_review FROM source_pages WHERE page_id = ?");
       copy.bind_text(1, corrected_page_id.value);
       copy.bind_text(2, page_id.value);
       static_cast<void>(copy.step());

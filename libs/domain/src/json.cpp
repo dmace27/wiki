@@ -225,7 +225,7 @@ void from_json(const Json& document, ExtractedPage& value) {
   require_shape(JsonContract::extracted_page, document);
   require_keys(document,
                {"page_id", "source_version_id", "page_number", "text", "text_status"},
-               {"image_path", "language"}, "");
+               {"image_path", "language", "extraction_method", "require_review"}, "");
   value.page_id = {document.at("page_id").get<std::string>()};
   value.source_version_id = {document.at("source_version_id").get<std::string>()};
   value.page_number = read_unsigned<std::uint32_t>(document.at("page_number"), "/page_number", std::numeric_limits<std::uint32_t>::max());
@@ -243,6 +243,8 @@ void from_json(const Json& document, ExtractedPage& value) {
        {"failed", TextStatus::failed}},
       "/text_status");
   value.language = document.value("language", "en");
+  value.extraction_method = parse_extraction_method(document.value("extraction_method", "unknown"));
+  value.require_review = document.value("require_review", false);
   require_semantics(value);
 }
 
@@ -255,6 +257,12 @@ void to_json(Json& document, const ExtractedPage& value) {
                   {"language", value.language}};
   if (value.image_path) {
     document["image_path"] = value.image_path->generic_string();
+  }
+  if (value.extraction_method != ExtractionMethod::unknown) {
+    document["extraction_method"] = to_string(value.extraction_method);
+  }
+  if (value.require_review) {
+    document["require_review"] = true;
   }
 }
 

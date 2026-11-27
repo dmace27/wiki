@@ -57,6 +57,12 @@ structural validation, and shared semantic checks.
 Markdown and TXT sources create one logical page. Each PDF page creates exactly
 one page record, even when text or OCR extraction fails.
 
+The optional `extraction_method` records the original extraction as `native`,
+`ocr`, or `unknown`. Review preserves that method when it accepts or edits
+the text. The optional `require_review` records the explicit policy for
+re-extraction of the same source version. A native page with this policy and
+any page with `ocr_unreviewed` status must be reviewed before compilation.
+
 ## Citation schema
 
 The authoritative schema is [citation.schema.json](../schemas/citation.schema.json).

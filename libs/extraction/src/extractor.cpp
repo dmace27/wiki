@@ -20,6 +20,7 @@
 #include <iomanip>
 #include <map>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -261,14 +262,14 @@ std::string page_snapshot(sqlite3* connection,
                           const domain::SourceVersionId& version_id) {
   Statement query(connection,
       "SELECT page_id, page_number, image_path, text, text_status, text_sha256, "
-      "evidence_revision, image_sha256 FROM source_pages "
+      "evidence_revision, image_sha256, extraction_method, require_review FROM source_pages "
       "WHERE source_version_id = ? AND is_current = 1 ORDER BY page_number");
   query.bind_text(1, version_id.value);
   auto rows = nlohmann::json::array();
   while (query.step() == SQLITE_ROW) {
     rows.push_back({query.text(0), query.integer(1), query.text(2),
                     query.text(3), query.text(4), query.text(5),
-                    query.integer(6), query.text(7)});
+                    query.integer(6), query.text(7), query.text(8), query.integer(9)});
   }
   return rows.dump();
 }
@@ -279,7 +280,8 @@ std::vector<domain::ExtractedPage> read_existing_pages(
     const bool verify_files) {
   Statement statement(
       connection,
-      "SELECT page_id, page_number, image_path, text, text_status, text_sha256, image_sha256 "
+      "SELECT page_id, page_number, image_path, text, text_status, text_sha256, image_sha256, "
+      "extraction_method, require_review "
       "FROM source_pages WHERE source_version_id = ? AND is_current = 1 ORDER BY page_number");
   statement.bind_text(1, version_id.value);
   std::vector<domain::ExtractedPage> pages;
@@ -289,7 +291,9 @@ std::vector<domain::ExtractedPage> read_existing_pages(
         .source_version_id = version_id,
         .page_number =
             static_cast<std::uint32_t>(statement.integer(1)),
-        .text = statement.text(3)};
+        .text = statement.text(3),
+        .extraction_method = domain::parse_extraction_method(statement.text(7)),
+        .require_review = statement.integer(8) != 0};
     if (!statement.is_null(2)) {
       page.image_path = domain::path_from_utf8(statement.text(2));
       if (!is_safe_relative(*page.image_path)) {
@@ -453,11 +457,13 @@ void upsert_page(sqlite3* connection,
       connection,
       "INSERT INTO source_pages("
       "page_id, source_version_id, page_number, image_path, text, "
-      "text_status, text_sha256, image_sha256) VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+      "text_status, text_sha256, image_sha256, extraction_method, require_review) "
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
       "ON CONFLICT(source_version_id, page_number) WHERE is_current = 1 DO UPDATE SET "
       "image_path = excluded.image_path, text = excluded.text, "
       "text_status = excluded.text_status, text_sha256 = excluded.text_sha256, "
-      "image_sha256 = excluded.image_sha256, "
+      "image_sha256 = excluded.image_sha256, extraction_method = excluded.extraction_method, "
+      "require_review = excluded.require_review, "
       "evidence_revision = source_pages.evidence_revision + 1");
   statement.bind_text(1, page.page_id.value);
   statement.bind_text(2, page.source_version_id.value);
@@ -475,6 +481,8 @@ void upsert_page(sqlite3* connection,
   } else {
     statement.bind_null(8);
   }
+  statement.bind_text(9, domain::to_string(page.extraction_method));
+  statement.bind_integer(10, page.require_review ? 1 : 0);
   static_cast<void>(statement.step());
 }
 
@@ -595,7 +603,8 @@ Extractor::Extractor(std::filesystem::path project_root,
 }
 
 ExtractionResult Extractor::extract(
-    const domain::SourceId& source_id, const bool force) {
+    const domain::SourceId& source_id, const bool force,
+    const ExtractionReviewOverride& review_override) {
   static_cast<void>(read_config(project_root_));
   storage::Database database(checked_state_path(project_root_, config_));
   // Both readers share one SQLite snapshot; no lock is held across adapters.
@@ -615,7 +624,21 @@ ExtractionResult Extractor::extract(
     database.execute("ROLLBACK;");
     throw ExtractionError(ExtractionErrorKind::invalid_state, error.what());
   }
+  const bool has_review_override =
+      review_override.all_pages || !review_override.page_numbers.empty();
+  if (has_review_override && source.kind != domain::SourceKind::pdf) {
+    throw ExtractionError(ExtractionErrorKind::invalid_state,
+                          "extraction review overrides require a PDF source");
+  }
+  if (review_override.all_pages && !review_override.page_numbers.empty()) {
+    throw ExtractionError(ExtractionErrorKind::invalid_state,
+                          "choose either all pages or individual pages for review");
+  }
   if (!force && !existing.empty()) {
+    if (has_review_override) {
+      throw ExtractionError(ExtractionErrorKind::invalid_state,
+                            "source is already extracted; use --force to add a review override");
+    }
     return {
         .source_id = source.source_id,
         .source_version_id = source.version_id,
@@ -671,7 +694,8 @@ ExtractionResult Extractor::extract(
           .source_version_id = source.version_id,
           .page_number = 1,
           .text = text,
-          .text_status = domain::TextStatus::native});
+          .text_status = domain::TextStatus::native,
+          .extraction_method = domain::ExtractionMethod::native});
     } else {
       const auto staging_path =
           project_root_ / config_.paths.cache / "extraction-staging" /
@@ -690,6 +714,19 @@ ExtractionResult Extractor::extract(
       if (rendered_pages.empty()) {
         throw ExtractionError(ExtractionErrorKind::adapter_error, "renderer returned no pages");
       }
+      const std::set<std::uint32_t> requested_pages(
+          review_override.page_numbers.begin(), review_override.page_numbers.end());
+      if (!requested_pages.empty() &&
+          (*requested_pages.begin() == 0U || *requested_pages.rbegin() > rendered_pages.size())) {
+        throw ExtractionError(ExtractionErrorKind::invalid_state,
+                              "review page number is outside the PDF page range");
+      }
+      // A fresh extraction resets approval, but keeps the explicit policy for
+      // this immutable source version, even when cited pages get new IDs.
+      auto review_pages = requested_pages;
+      for (const auto& page : existing) {
+        if (page.require_review) review_pages.insert(page.page_number);
+      }
       pages.reserve(rendered_pages.size());
       const auto& image_directory = output_directory;
 
@@ -705,7 +742,9 @@ ExtractionResult Extractor::extract(
             .image_path =
                 image_directory /
                 ("page-" + padded_page_number(rendered.page_number) + ".png"),
-            .text_status = domain::TextStatus::failed};
+            .text_status = domain::TextStatus::failed,
+            .require_review = review_override.all_pages ||
+                              review_pages.contains(rendered.page_number)};
 
         if (rendered.page_number != pages.size() + 1U ||
             !domain::is_within(staging.path(), rendered.image_path) ||
@@ -733,6 +772,7 @@ ExtractionResult Extractor::extract(
         if (native_text && has_usable_native_text(*native_text)) {
           page.text = *native_text;
           page.text_status = domain::TextStatus::native;
+          page.extraction_method = domain::ExtractionMethod::native;
         } else {
           try {
             const auto ocr = ocr_provider_->recognize(rendered.image_path);
@@ -743,6 +783,7 @@ ExtractionResult Extractor::extract(
             if (ocr.succeeded && has_visible_text(ocr.text)) {
               page.text = ocr.text;
               page.text_status = domain::TextStatus::ocr_unreviewed;
+              page.extraction_method = domain::ExtractionMethod::ocr;
             }
           } catch (const AdapterError&) {
             // A failed OCR adapter must still leave a durable failed page row

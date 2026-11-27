@@ -36,6 +36,15 @@ typeset and handwritten pages. The explicit override is a practical first
 option while heuristics are being measured. Test that readable typeset pages
 remain available and that questionable text is gated in a mixed document.
 
+**Implemented.** The [extraction review override](CLI_CONTRACT.md#state-transitions)
+supports a whole PDF or selected physical pages. In an isolated rerun,
+all 58 Goodnotes pages with embedded text were held for review and compilation
+returned `no_evidence` before making a model request. Correcting page 14
+released it for compilation and retained its native extraction method. Page 1
+still failed OCR. In a mixed PDF assembled from the original sources, the
+typeset textbook page stayed eligible while both selected Goodnotes pages
+required review.
+
 ### 2. Tesseract lost prose and formulas on handwriting
 
 **Observed.** The forced OCR pass returned text on 58 pages and no usable

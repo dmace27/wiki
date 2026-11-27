@@ -19,7 +19,7 @@ Every command accepts:
 | `kc doctor` | none | Check config, writable paths, SQLite, Poppler, OCR, and configured local model. |
 | `kc status` | none | Show source, page, proposal, and article counts plus pending work. |
 | `kc import` | `FILE... [--source SOURCE_ID]` | Create new logical sources, or explicitly revise one source with exactly one file; retain immutable bytes. |
-| `kc extract` | `SOURCE_ID [--force]` | Extract native text, render pages, and run local OCR when configured. |
+| `kc extract` | `SOURCE_ID [--force] [--require-review \| --review-page N ...]` | Extract PDF pages and optionally require review before compilation. |
 | `kc review extraction` | `SOURCE_ID [--page N] [--text TEXT | --text-file PATH | --accept] [--open-image]` | Inspect current image/text/status; accept unchanged or correct text. Cited corrections retain old identities. Mutations and image opening require `--page`. |
 | `kc compile` | `--concept TITLE [--source SOURCE_ID...] [--regenerate]` | Select new evidence and create a validated pending proposal; updates accumulate by default. `--regenerate` explicitly proposes replacement of an existing article. |
 | `kc proposal list` | `[--status STATUS]` | List proposals. |
@@ -129,6 +129,20 @@ Referenced text/images remain immutable: corrections and forced retries create
 new current page identities linked to retained historical pages. `--accept`
 records inspected text unchanged. `--open-image` launches the verified selected
 image with direct argv while showing extracted text/status in the terminal.
+
+Use `kc extract SOURCE_ID --require-review` for a PDF with a suspect text
+layer, or repeat `--review-page N` to flag specific physical pages in a mixed
+PDF. Extraction keeps the embedded text and rendered image available to the
+reviewer. JSON extraction and review results include `extraction_method` and
+`needs_review`. Compilation excludes flagged native text until the page is
+accepted or corrected. Unflagged native pages remain eligible, and OCR text
+continues to require review.
+
+Run `kc init` to upgrade an existing project, then add `--force` to apply the
+override to an already extracted PDF. A forced extraction refreshes all pages,
+including previously reviewed text, and preserves explicit review flags for
+the same source version. Set the flags again when extracting a new revision.
+
 Proposal show/preview/list are read-only; approval, revoke, and reject change
 only review state. None writes a vault article. Approval/apply independently
 rebuild and match the preview token; changed bytes/metadata/configuration or

@@ -1,6 +1,8 @@
 #include "kc/extraction/extractor.hpp"
+#include "kc/compiler/compiler.hpp"
 #include "kc/domain/id.hpp"
 #include "kc/import/source_importer.hpp"
+#include "kc/review/review_service.hpp"
 #include "kc/storage/database.hpp"
 #include "kc/storage/project_initializer.hpp"
 #include "../test_support.hpp"
@@ -214,6 +216,71 @@ TEST_CASE("every PDF page is rendered and failed OCR remains explicitly failed")
             "SELECT error_message FROM extraction_runs "
             "ORDER BY rowid DESC LIMIT 1")
             .find(temporary.path().string()) == std::string::npos);
+}
+
+TEST_CASE("suspect native PDF text requires review alongside usable typeset pages",
+          "[extraction-review]") {
+  kc::test::TemporaryDirectory temporary;
+  const auto project_root = temporary.path() / "project";
+  static_cast<void>(kc::storage::initialize_project(init_options(project_root)));
+  const auto pdf_path = temporary.path() / "mixed-notes.pdf";
+  write_file(pdf_path, "%PDF fake immutable fixture");
+  kc::source_import::SourceImporter importer(project_root);
+  const auto source_id = importer.import_file(pdf_path).source.source_id;
+
+  auto pdf = std::make_unique<FakePdfAdapter>(
+      std::vector<std::optional<std::string>>{
+          "Probability from a readable typeset page", "Probability P(A/B) F P(B) A)"});
+  auto ocr = std::make_unique<FakeOcrProvider>();
+  const auto* ocr_observer = ocr.get();
+  kc::extraction::Extractor extractor(project_root, std::move(pdf), std::move(ocr));
+  kc::compiler::Compiler compiler(project_root);
+  const kc::compiler::CompileOptions options{
+      .concept_title = "Probability", .source_ids = {source_id}};
+
+  static_cast<void>(extractor.extract(source_id));
+  REQUIRE(compiler.select_evidence(options).size() == 2);
+  CHECK_THROWS_AS(extractor.extract(source_id, false, {.page_numbers = {2}}),
+                  kc::extraction::ExtractionError);
+  CHECK_THROWS_AS(extractor.extract(source_id, true, {.page_numbers = {3}}),
+                  kc::extraction::ExtractionError);
+  REQUIRE(compiler.select_evidence(options).size() == 2);
+
+  static_cast<void>(extractor.extract(source_id, true, {.page_numbers = {2}}));
+  const auto cached = extractor.extract(source_id);
+  REQUIRE(cached.reused);
+  REQUIRE(cached.pages.size() == 2);
+  CHECK_FALSE(cached.pages[0].require_review);
+  CHECK(cached.pages[1].require_review);
+  CHECK(cached.pages[1].text_status == kc::domain::TextStatus::native);
+  CHECK(cached.pages[1].extraction_method == kc::domain::ExtractionMethod::native);
+  CHECK(ocr_observer->calls == 0);
+
+  auto evidence = compiler.select_evidence(options);
+  REQUIRE(evidence.size() == 1);
+  CHECK(evidence.front().page_number == 1);
+
+  kc::review::ReviewService reviewer(project_root);
+  const auto pending = reviewer.review_extraction(source_id);
+  REQUIRE(pending.pages.size() == 2);
+  CHECK(kc::domain::needs_extraction_review(pending.pages[1].text_status,
+                                           pending.pages[1].require_review));
+  static_cast<void>(reviewer.correct_page_text(source_id, 2, "Probability P(A|B) differs from P(B|A)."));
+  evidence = compiler.select_evidence(options);
+  REQUIRE(evidence.size() == 2);
+  const auto reviewed = reviewer.review_extraction(source_id);
+  CHECK(reviewed.pages[1].text_status == kc::domain::TextStatus::reviewed);
+  CHECK(reviewed.pages[1].extraction_method == kc::domain::ExtractionMethod::native);
+  CHECK(reviewed.pages[1].text == "Probability P(A|B) differs from P(B|A).");
+
+  static_cast<void>(extractor.extract(source_id, true));
+  REQUIRE(compiler.select_evidence(options).size() == 1);
+  static_cast<void>(extractor.extract(source_id, true, {.all_pages = true}));
+  CHECK(compiler.select_evidence(options).empty());
+  static_cast<void>(reviewer.accept_page_text(source_id, 1));
+  evidence = compiler.select_evidence(options);
+  REQUIRE(evidence.size() == 1);
+  CHECK(evidence.front().page_number == 1);
 }
 
 TEST_CASE("extraction is idempotent and force preserves stable page IDs") {
