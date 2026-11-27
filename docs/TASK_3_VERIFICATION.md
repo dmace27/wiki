@@ -1,10 +1,53 @@
 # Task 3 verification record
 
-Verified November 26, 2026, against repository revision `e0d1b7a`. The two
-PDFs and the populated test project are local to this workspace. The pilot
-project and its logs are under `out/probability-workflow/`.
+The November 27, 2026 release check covers the explicit PDF review override in
+`987e294` with the regression tests added alongside this record. The November
+26 pilot used `e0d1b7a`. Its extraction, model, and Obsidian results are
+retained below under their original conditions.
 
-## Deterministic verification
+## November 27 release gate — embedded PDF text
+
+**Migration.** A populated schema-007 project upgraded through migration 008.
+Legacy native and unreviewed OCR pages acquired methods `native` and `ocr`.
+Previously reviewed and failed pages acquired `unknown`, since their original
+method cannot be inferred from status. All four retained their status and
+started with `require_review = 0`. Running the migrator again skipped 008
+and preserved a subsequently set flag. For an existing Goodnotes extraction,
+run `kc init`, then `kc extract SOURCE_ID --force --require-review` to gate
+the embedded text. A force refresh replaces current reviewer transcriptions.
+
+**Review and compiler behavior.** The deterministic mixed-page test checks
+that flags survive cache reuse and forced extraction of the same version.
+An explicit source filter still excludes the flagged page. Correction makes
+the edited text eligible. Acceptance preserves the inspected text and native
+method and releases only the accepted page. Both the development and
+ASan/UBSan suites passed **166/166**. From the repository root, repeat the
+two gate tests with the following commands. Use the sanitized preset in both
+commands for the sanitizer build.
+
+```sh
+cmake --build --preset dev
+ctest --preset dev -R 'extraction review override upgrades|suspect native PDF text' --output-on-failure
+```
+
+**Real-PDF rerun.** A fresh project used the stock extractors and the two local
+PDFs. The compiler requests below used explicit source IDs.
+
+| Check | Observed result |
+| --- | --- |
+| Extract all 59 Goodnotes pages with `--require-review` | All 58 pages with embedded text required review. Page 1 failed OCR, so extraction reported `ocr_failed` while retaining the other pages. |
+| Compile Conditional Probability before review | `no_evidence` and zero rows in `model_runs`. Trying to accept failed page 1 returned `invalid_state`. |
+| Correct physical page 14 using the pilot transcription | Page 14 became `reviewed` with method `native`. The other 57 native pages still required review. |
+| Force extraction again without repeating the flag | All 58 native pages required review again. After reapplying the page 14 correction, the compiler sent only page 14. |
+| Combine textbook page 20 and Goodnotes pages 2 and 14, in that order | With `--review-page 2 --review-page 3`, both notes pages required review. The compiler sent only mixed-PDF page 1, the textbook page. |
+
+A local test receiver recorded the physical page numbers in the two outgoing
+model requests and stopped before inference. The CLI results, page selections,
+and CTest logs for this rerun are local under `out/review-gate/`. This gate
+verifies evidence selection when the operator flags suspect pages. Automatic
+identification of unreliable embedded text remains open.
+
+## November 26 pilot — deterministic verification
 
 The development and ASan/UBSan CTest suites each passed **164/164** on
 macOS arm64. The integration suite exercises initialization, source import
@@ -112,7 +155,8 @@ number to enter in the PDF viewer.
 
 ## Release coverage still open
 
-This run covered two probability PDFs. Typed scans, mixed-source files,
+The pilot and override rerun covered two probability PDFs and a three-page
+mixed fixture assembled from them. Typed scans, unrelated mixed-source files,
 Markdown from unrelated subjects, isolated peak memory at semester scale,
 and failure recovery on a semester-sized corpus require separate test data.
 The default workflow's citation validation and handwritten extraction

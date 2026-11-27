@@ -201,3 +201,39 @@ TEST_CASE("read-only state connections cannot create or mutate review data", "[r
   CHECK_THROWS_AS(reader.execute("UPDATE state SET value='changed'"),kc::storage::StorageError);
   CHECK(writer.scalar_text("SELECT value FROM state") == "original");
 }
+
+TEST_CASE("extraction review override upgrades populated version-seven pages") {
+  kc::test::TemporaryDirectory temporary;
+  const auto legacy_directory = temporary.path() / "legacy-migrations";
+  std::filesystem::create_directory(legacy_directory);
+  for (const auto& file : std::filesystem::directory_iterator(KC_TEST_MIGRATIONS_DIR)) {
+    if (file.path().filename().string() < "008_") {
+      std::filesystem::copy_file(file.path(), legacy_directory / file.path().filename());
+    }
+  }
+
+  kc::storage::Database database(temporary.path() / "state.sqlite");
+  kc::storage::MigrationRunner legacy(database, legacy_directory);
+  REQUIRE(legacy.apply_all().applied_versions == std::vector<int>{1, 2, 3, 4, 5, 6, 7});
+  database.execute(
+      "INSERT INTO sources VALUES ('src_notes','Notes','pdf','t',NULL);"
+      "INSERT INTO source_versions VALUES "
+      "('sv_notes','src_notes','sourcehash','notes.pdf','sources/notes.pdf','application/pdf',8,'t');"
+      "INSERT INTO source_pages(page_id,source_version_id,page_number,text_status,text_sha256) VALUES "
+      "('p1','sv_notes',1,'native','h1'),('p2','sv_notes',2,'ocr_unreviewed','h2'),"
+      "('p3','sv_notes',3,'reviewed','h3'),('p4','sv_notes',4,'failed','h4');");
+
+  kc::storage::MigrationRunner upgrade(database, KC_TEST_MIGRATIONS_DIR);
+  REQUIRE(upgrade.apply_all().applied_versions == std::vector<int>{8});
+  // Only native and unreviewed OCR rows identify how the old text was obtained.
+  CHECK(database.scalar_text(
+      "SELECT group_concat(text_status || '/' || extraction_method, ',') FROM "
+      "(SELECT * FROM source_pages ORDER BY page_number)") ==
+      "native/native,ocr_unreviewed/ocr,reviewed/unknown,failed/unknown");
+  CHECK(database.scalar_integer("SELECT COUNT(*) FROM source_pages WHERE require_review = 0") == 4);
+
+  // Reopening an upgraded project must preserve flags set after migration.
+  database.execute("UPDATE source_pages SET require_review = 1 WHERE page_id = 'p1'");
+  CHECK(upgrade.apply_all().applied_versions.empty());
+  CHECK(database.scalar_integer("SELECT require_review FROM source_pages WHERE page_id = 'p1'") == 1);
+}

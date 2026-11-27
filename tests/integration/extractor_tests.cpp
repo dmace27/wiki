@@ -277,7 +277,15 @@ TEST_CASE("suspect native PDF text requires review alongside usable typeset page
   REQUIRE(compiler.select_evidence(options).size() == 1);
   static_cast<void>(extractor.extract(source_id, true, {.all_pages = true}));
   CHECK(compiler.select_evidence(options).empty());
+  const auto before_accept = reviewer.review_extraction(source_id);
   static_cast<void>(reviewer.accept_page_text(source_id, 1));
+  const auto after_accept = reviewer.review_extraction(source_id);
+  REQUIRE(after_accept.pages.size() == 2);
+  REQUIRE(before_accept.pages.size() == 2);
+  CHECK(after_accept.pages[0].text == before_accept.pages[0].text);
+  CHECK(after_accept.pages[0].text_status == kc::domain::TextStatus::reviewed);
+  CHECK(after_accept.pages[0].extraction_method == kc::domain::ExtractionMethod::native);
+  CHECK(after_accept.pages[1].text_status == kc::domain::TextStatus::native);
   evidence = compiler.select_evidence(options);
   REQUIRE(evidence.size() == 1);
   CHECK(evidence.front().page_number == 1);
