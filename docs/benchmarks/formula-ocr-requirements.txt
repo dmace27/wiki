@@ -1,0 +1,11 @@
+# Optional benchmark environment. Tested with CPython 3.12 on macOS arm64.
+unimernet==0.2.3
+torch==2.7.1
+torchvision==0.22.1
+albumentations==1.4.24
+pillow==13.0.0
+# UniMERNet imports its older training stack even for inference.
+numpy==1.26.4
+pyarrow==17.0.0
+opencv-python==4.11.0.86
+opencv-python-headless==4.11.0.86

@@ -5,6 +5,21 @@ The November 27, 2026 release check covers the explicit PDF review override in
 26 pilot used `e0d1b7a`. Its extraction, model, and Obsidian results are
 retained below under their original conditions.
 
+## November 29 follow-up — handwritten formulas
+
+The [local formula OCR benchmark](benchmarks/FORMULA_OCR.md) compares
+UniMERNet Tiny with the existing Apple Vision adapter on identical crops
+from pages 2, 6, 14 and 16. Both recovered 0/7 complete equations. The
+thickened-crop pass lowered UniMERNet's token edit rate to 32.4%, compared
+with Vision's 51.6%, while 11/13 critical checks still failed for UniMERNet.
+
+The opt-in benchmark writes draft LaTeX to local JSON files. A fresh
+scratch extraction kept the four full PNGs and all four pages pending.
+Compilation returned `no_evidence` with zero model runs. In a copy of the
+project, submitting the reviewed page 14 transcription released only that
+page and kept the image hash and OCR method. Six deterministic benchmark
+tests passed. The development and ASan/UBSan suites each passed 169/169.
+
 ## November 27 release gate — embedded PDF text
 
 **Migration.** A populated schema-007 project upgraded through migration 008.

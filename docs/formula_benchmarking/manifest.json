@@ -1,0 +1,605 @@
+{
+  "benchmark_id": "handwritten-formulas",
+  "benchmark_version": 1,
+  "source_sha256": {
+    "handwritten.pdf": "147e35c9e2f0f8d34377c87bf28db56326b1a6055c7f561de3a34b078f14ad6e",
+    "formula_answer_key.tex": "55555d708fda70357c6c01cc0ca151cbb7feb8f38045c44b58550cdaf3563ef5"
+  },
+  "page_count": 1,
+  "render": {
+    "dpi": 240,
+    "size": [
+      1517,
+      1962
+    ],
+    "padding": 12
+  },
+  "items": [
+    {
+      "id": "hw-01",
+      "page": 1,
+      "printed_number": 1,
+      "key_entry": 1,
+      "box": [
+        125,
+        32,
+        775,
+        126
+      ],
+      "image_sha256": "5385fb2cda907bb6fdd8d30e13da711d4a9d507068049ec5c368c26b09eb9971",
+      "key_latex": "\\frac{d}{dx}(x^n)=nx^{n-1}",
+      "reference_latex": "\\frac{d}{dx}x^n=nx^{n-1}",
+      "scored": true,
+      "review_note": "Handwriting omits parentheses around x^n."
+    },
+    {
+      "id": "hw-02",
+      "page": 1,
+      "printed_number": 2,
+      "key_entry": 2,
+      "box": [
+        125,
+        126,
+        775,
+        236
+      ],
+      "image_sha256": "184f1fd43973943f45a0a342353b16b5f3a6e97f787c3594057768a201475d48",
+      "key_latex": "\\frac{d}{dx}[f(x)+g(x)]=f'(x)+g'(x)",
+      "reference_latex": "\\frac{d}{dx}[f(x)+g(x)]=f'(x)+g'(x)",
+      "scored": true
+    },
+    {
+      "id": "hw-03",
+      "page": 1,
+      "printed_number": 3,
+      "key_entry": 3,
+      "box": [
+        125,
+        236,
+        775,
+        335
+      ],
+      "image_sha256": "32bea25d0fe4a7925fcb51d57eb6e530eec040573d5ffb406d8b0727bb423b21",
+      "key_latex": "\\frac{d}{dx}[f(x)g(x)]=f'(x)g(x)+f(x)g'(x)",
+      "reference_latex": "\\frac{d}{dx}[f(x)g(x)]=f'(x)g(x)+f(x)g'(x)",
+      "scored": true
+    },
+    {
+      "id": "hw-04",
+      "page": 1,
+      "printed_number": 4,
+      "key_entry": 4,
+      "box": [
+        125,
+        335,
+        775,
+        459
+      ],
+      "image_sha256": "51959def4e7f55f16caf8c527b6cf239c41ed6e1919857c2587f7941c2afe370",
+      "key_latex": "\\frac{d}{dx}\\left[\\frac{f(x)}{g(x)}\\right]=\\frac{g(x)f'(x)-f(x)g'(x)}{[g(x)]^2}",
+      "reference_latex": "\\frac{d}{dx}\\left[\\frac{f(x)}{g(x)}\\right]=\\frac{g(x)f'(x)-f(x)g'(x)}{[g(x)]^2}",
+      "scored": true
+    },
+    {
+      "id": "hw-05",
+      "page": 1,
+      "printed_number": 5,
+      "key_entry": 5,
+      "box": [
+        125,
+        459,
+        775,
+        555
+      ],
+      "image_sha256": "1f0f87c49610141c2bef41235027cf5993a914e06272701b5a99e344393ad93d",
+      "key_latex": "\\frac{d}{dx}f(g(x))=f'(g(x))g'(x)",
+      "reference_latex": "\\frac{d}{dx}f(g(x))=f'(g(x))g'(x)",
+      "scored": true
+    },
+    {
+      "id": "hw-06",
+      "page": 1,
+      "printed_number": 6,
+      "key_entry": 6,
+      "box": [
+        125,
+        555,
+        775,
+        664
+      ],
+      "image_sha256": "7ab998bf8e06a30fbf3e8e1af7c5be78d5b5ee8168d8f5ee8f69121163dd59f6",
+      "key_latex": "\\frac{d}{dx}(\\sin x)=\\cos x",
+      "reference_latex": "\\frac{d}{dx}\\sin x=\\cos x",
+      "scored": true,
+      "review_note": "Handwriting omits parentheses around the differentiated function."
+    },
+    {
+      "id": "hw-07",
+      "page": 1,
+      "printed_number": 7,
+      "key_entry": 7,
+      "box": [
+        125,
+        664,
+        775,
+        765
+      ],
+      "image_sha256": "511cf36f233da9f8a3f10ba2167d38d31cf56ace5d3b34efe22552a87f4340a1",
+      "key_latex": "\\frac{d}{dx}(\\cos x)=-\\sin x",
+      "reference_latex": "\\frac{d}{dx}\\cos x=\\sin x",
+      "scored": true,
+      "review_note": "Handwriting omits both parentheses and the minus sign in the key. Score the visible positive sine."
+    },
+    {
+      "id": "hw-08",
+      "page": 1,
+      "printed_number": 8,
+      "key_entry": 8,
+      "box": [
+        125,
+        765,
+        775,
+        878
+      ],
+      "image_sha256": "3ae52427ecf811169c96205472acfd6a40c0974173a3c8863db2183612c6664c",
+      "key_latex": "\\frac{d}{dx}(\\tan x)=\\sec^2 x",
+      "reference_latex": "\\frac{d}{dx}\\tan x=\\sec^2 x",
+      "scored": true,
+      "review_note": "Handwriting omits parentheses around the differentiated function."
+    },
+    {
+      "id": "hw-09",
+      "page": 1,
+      "printed_number": 9,
+      "key_entry": 9,
+      "box": [
+        125,
+        878,
+        775,
+        985
+      ],
+      "image_sha256": "c7c2a38c4161b43700d3637ab11d07eabd609fb9682dff9215dc9ec86036cc26",
+      "key_latex": "\\frac{d}{dx}(\\cot x)=-\\csc^2 x",
+      "reference_latex": "\\frac{d}{dx}\\cot x=-\\csc^2 x",
+      "scored": true,
+      "review_note": "Handwriting omits parentheses around the differentiated function."
+    },
+    {
+      "id": "hw-10",
+      "page": 1,
+      "printed_number": 10,
+      "key_entry": 10,
+      "box": [
+        125,
+        985,
+        775,
+        1091
+      ],
+      "image_sha256": "dd0206f11c192d7ab79f3f68ad129bfd263b6de8997a888983b233719e42fb1c",
+      "key_latex": "\\frac{d}{dx}(e^x)=e^x",
+      "reference_latex": "\\frac{d}{dx}e^x=e^x",
+      "scored": true,
+      "review_note": "Handwriting omits parentheses around e^x."
+    },
+    {
+      "id": "hw-11",
+      "page": 1,
+      "printed_number": 11,
+      "key_entry": 11,
+      "box": [
+        125,
+        1091,
+        775,
+        1195
+      ],
+      "image_sha256": "a41497a80be3e661b3023e66a93b2d3223af129a64981418b9a5883e0057d93f",
+      "key_latex": "\\frac{d}{dx}(\\ln x)=\\frac{1}{x}",
+      "reference_latex": "\\frac{d}{dx}\\ln x=\\frac{1}{x}",
+      "scored": true,
+      "review_note": "Handwriting omits parentheses around the differentiated function."
+    },
+    {
+      "id": "hw-12",
+      "page": 1,
+      "printed_number": 12,
+      "key_entry": 13,
+      "box": [
+        125,
+        1195,
+        775,
+        1300
+      ],
+      "image_sha256": "81da8903b7e0d614d55383e6d78467d6e7da130cbc2dc4a35bcff6aa2eae6867",
+      "key_latex": "\\frac{d}{dx}(\\arctan x)=\\frac{1}{1+x^2}",
+      "reference_latex": "\\frac{d}{dx}\\tan^{-1}x=\\frac{1}{1+x^2}",
+      "scored": true,
+      "review_note": "Matches key entry 13 (arctangent). The sheet uses inverse-function superscript notation and no parentheses."
+    },
+    {
+      "id": "hw-13",
+      "page": 1,
+      "printed_number": 13,
+      "key_entry": 12,
+      "box": [
+        125,
+        1300,
+        775,
+        1427
+      ],
+      "image_sha256": "c986abe739a2aaf88411ddd0ef37b1e1886fe40375625ac3fe136399ebffa3e2",
+      "key_latex": "\\frac{d}{dx}(\\arcsin x)=\\frac{1}{\\sqrt{1-x^2}}",
+      "reference_latex": "\\frac{d}{dx}\\sin^{-1}x=\\frac{1}{\\sqrt{1-x^2}}",
+      "scored": true,
+      "review_note": "Matches key entry 12 (arcsine). The sheet uses inverse-function superscript notation and no parentheses."
+    },
+    {
+      "id": "hw-14",
+      "page": 1,
+      "printed_number": 14,
+      "key_entry": 14,
+      "box": [
+        125,
+        1427,
+        775,
+        1530
+      ],
+      "image_sha256": "41db718370b579135bb21f5b66c43cb74dfef7115181d036fcf9d968a47aaf17",
+      "key_latex": "\\sin^2\\theta+\\cos^2\\theta=1",
+      "reference_latex": "\\sin^2\\theta+\\cos^2\\theta=1",
+      "scored": true
+    },
+    {
+      "id": "hw-15",
+      "page": 1,
+      "printed_number": 15,
+      "key_entry": 15,
+      "box": [
+        125,
+        1530,
+        775,
+        1625
+      ],
+      "image_sha256": "4327285675ecdfaf25d430aee6d247ce4f5cfa7ab5867eb381aa31b91938a291",
+      "key_latex": "1+\\tan^2\\theta=\\sec^2\\theta",
+      "reference_latex": "1+\\tan^2\\theta=\\sec^2\\theta",
+      "scored": true
+    },
+    {
+      "id": "hw-16",
+      "page": 1,
+      "printed_number": 16,
+      "key_entry": 16,
+      "box": [
+        125,
+        1625,
+        775,
+        1740
+      ],
+      "image_sha256": "e44ba8480ce22501d81d6775566fe55bb26305772c40f2a471a82d666a81b4e2",
+      "key_latex": "\\sin(\\alpha+\\beta)=\\sin\\alpha\\cos\\beta+\\cos\\alpha\\sin\\beta",
+      "reference_latex": "\\sin(\\alpha+\\beta)=\\sin\\alpha\\cos\\beta+\\cos\\alpha s",
+      "scored": false,
+      "review_note": "The sheet ends with a lone s after cos alpha. The rest of sin beta is absent on the source page. Excluded from scoring."
+    },
+    {
+      "id": "hw-17",
+      "page": 1,
+      "printed_number": 17,
+      "key_entry": 17,
+      "box": [
+        125,
+        1740,
+        775,
+        1841
+      ],
+      "image_sha256": "5cdcde2a30e1a620df683f446e779cbfab3e00f6c384ff77d4a4b807f7f32890",
+      "key_latex": "\\cos(\\alpha-\\beta)=\\cos\\alpha\\cos\\beta+\\sin\\alpha\\sin\\beta",
+      "reference_latex": "\\cos(\\alpha-\\beta)=\\cos\\alpha\\cos\\beta+\\sin\\alpha\\sin\\beta",
+      "scored": true
+    },
+    {
+      "id": "hw-18",
+      "page": 1,
+      "printed_number": 18,
+      "key_entry": 18,
+      "box": [
+        125,
+        1841,
+        775,
+        1947
+      ],
+      "image_sha256": "d571f48ee3f434724e473a28d011ebcc8653faa9e92d84f11e6115076d0899bc",
+      "key_latex": "\\sin(2\\theta)=2\\sin\\theta\\cos\\theta",
+      "reference_latex": "\\sin(2\\theta)=2\\sin\\theta\\cos\\theta",
+      "scored": true
+    },
+    {
+      "id": "hw-19",
+      "page": 1,
+      "printed_number": 19,
+      "key_entry": 19,
+      "box": [
+        875,
+        32,
+        1460,
+        133
+      ],
+      "image_sha256": "b725b9c658126f39e3bfed5dc573f46684b5c995b1f137624910dcf8f9305fe4",
+      "key_latex": "\\cos(2\\theta)=\\cos^2\\theta-\\sin^2\\theta",
+      "reference_latex": "\\cos(2\\theta)=\\cos^2\\theta-\\sin^2\\theta",
+      "scored": true
+    },
+    {
+      "id": "hw-20",
+      "page": 1,
+      "printed_number": 20,
+      "key_entry": 20,
+      "box": [
+        875,
+        133,
+        1460,
+        233
+      ],
+      "image_sha256": "fc1d61e435b04f5ba7a9f669ce17e04666ff14d47e4ccdc7065fd555a941573b",
+      "key_latex": "\\cos(2\\theta)=1-2\\sin^2\\theta",
+      "reference_latex": "\\cos(2\\theta)=1-2\\sin^2\\theta",
+      "scored": true
+    },
+    {
+      "id": "hw-21",
+      "page": 1,
+      "printed_number": 21,
+      "key_entry": 21,
+      "box": [
+        875,
+        233,
+        1460,
+        336
+      ],
+      "image_sha256": "13e1dfd4079f7bcebb86544665978b4e9848e52bfb2750976ee7064819f32ccf",
+      "key_latex": "v=v_0+at",
+      "reference_latex": "v=v_0+at",
+      "scored": true
+    },
+    {
+      "id": "hw-22",
+      "page": 1,
+      "printed_number": 22,
+      "key_entry": 22,
+      "box": [
+        875,
+        336,
+        1460,
+        443
+      ],
+      "image_sha256": "25c9450bb8d35721301decca57c8ede885d86be3b8e61ddef1cd67a9fcb177c9",
+      "key_latex": "x=x_0+v_0t+\\frac{1}{2}at^2",
+      "reference_latex": "x=x_0+v_0t+\\frac{1}{2}at^2",
+      "scored": true
+    },
+    {
+      "id": "hw-23",
+      "page": 1,
+      "printed_number": 23,
+      "key_entry": 23,
+      "box": [
+        875,
+        443,
+        1460,
+        548
+      ],
+      "image_sha256": "e80c52c02841b7de6c5948ac0f37f7a2bfe2a919bb66ebc3317b1eb2a339f6eb",
+      "key_latex": "v^2=v_0^2+2a(x-x_0)",
+      "reference_latex": "v^2=v_0^2+2a(x-x_0)",
+      "scored": true
+    },
+    {
+      "id": "hw-24",
+      "page": 1,
+      "printed_number": 24,
+      "key_entry": 24,
+      "box": [
+        875,
+        548,
+        1460,
+        663
+      ],
+      "image_sha256": "c91f9adf569f0ae31059d0863cb5419964556aa8608f55e0c8106db27a48c73e",
+      "key_latex": "\\bar{v}=\\frac{v_0+v}{2}",
+      "reference_latex": "\\bar{v}=\\frac{v_0+v}{2}",
+      "scored": true
+    },
+    {
+      "id": "hw-25",
+      "page": 1,
+      "printed_number": 25,
+      "key_entry": 25,
+      "box": [
+        875,
+        663,
+        1460,
+        792
+      ],
+      "image_sha256": "6fd9c15d73a76cf0fd292caa7a58af54744f66ec7e2588c808c690e4fa43f1b5",
+      "key_latex": "R=\\sqrt{R_x^2+R_y^2}",
+      "reference_latex": "R=\\sqrt{R_x^2+R_y^2}",
+      "scored": true
+    },
+    {
+      "id": "hw-26",
+      "page": 1,
+      "printed_number": 26,
+      "key_entry": 26,
+      "box": [
+        875,
+        792,
+        1460,
+        885
+      ],
+      "image_sha256": "0bbfc34eb3d3695b13b5b60ae18c41812f9ddac5a7fa4f8377298ab5574512e4",
+      "key_latex": "A_x=A\\cos\\theta",
+      "reference_latex": "A_x=A\\cos\\theta",
+      "scored": true
+    },
+    {
+      "id": "hw-27",
+      "page": 1,
+      "printed_number": 27,
+      "key_entry": 27,
+      "box": [
+        875,
+        885,
+        1460,
+        993
+      ],
+      "image_sha256": "acbd16a90a6504da56976c7c23e0d6f58fa588f5d84c13d8fbe1840a723bb492",
+      "key_latex": "A_y=A\\sin\\theta",
+      "reference_latex": "A_y=A\\sin\\theta",
+      "scored": true
+    },
+    {
+      "id": "hw-28",
+      "page": 1,
+      "printed_number": 28,
+      "key_entry": 28,
+      "box": [
+        875,
+        993,
+        1460,
+        1097
+      ],
+      "image_sha256": "2ba690005aa91dddc94520aa0bfb58db454c81d8f0f348b44f1bbff4128ab372",
+      "key_latex": "h=\\frac{v_{0y}^2}{2g}",
+      "reference_latex": "h=\\frac{v_{0y}^2}{2g}",
+      "scored": true
+    },
+    {
+      "id": "hw-29",
+      "page": 1,
+      "printed_number": 29,
+      "key_entry": 29,
+      "box": [
+        875,
+        1097,
+        1460,
+        1200
+      ],
+      "image_sha256": "60b769a3800d8e15b15e03754ca99063385e146fa3c664af091a0d4d81b0378b",
+      "key_latex": "F=-kx",
+      "reference_latex": "F=-kx",
+      "scored": true
+    },
+    {
+      "id": "hw-30",
+      "page": 1,
+      "printed_number": 30,
+      "key_entry": 30,
+      "box": [
+        875,
+        1200,
+        1460,
+        1318
+      ],
+      "image_sha256": "ec0f290914e40cd59409e672b02ba069f0faa04434b96593663bb4b680cc883b",
+      "key_latex": "T=2\\pi\\sqrt{\\frac{m}{k}}",
+      "reference_latex": "T=2\\pi\\sqrt{\\frac{m}{k}}",
+      "scored": true
+    },
+    {
+      "id": "hw-31",
+      "page": 1,
+      "printed_number": 31,
+      "key_entry": 31,
+      "box": [
+        875,
+        1318,
+        1460,
+        1420
+      ],
+      "image_sha256": "2c6ec524abd24bca6933fef17f6cffda2f1362e6f488190dfbd7b0f33cc930be",
+      "key_latex": "p=mv",
+      "reference_latex": "p=mv",
+      "scored": true
+    },
+    {
+      "id": "hw-32",
+      "page": 1,
+      "printed_number": 32,
+      "key_entry": 32,
+      "box": [
+        875,
+        1420,
+        1460,
+        1526
+      ],
+      "image_sha256": "6ad16f35c5f03008f3a242ad230a4cbcb024bf9b664ebfcf8995249db9ea97b9",
+      "key_latex": "\\Delta p=F_{\\text{net}}\\Delta t",
+      "reference_latex": "\\Delta p=F_{\\text{net}}\\Delta t",
+      "scored": true
+    },
+    {
+      "id": "hw-33",
+      "page": 1,
+      "printed_number": 33,
+      "key_entry": 33,
+      "box": [
+        875,
+        1526,
+        1460,
+        1629
+      ],
+      "image_sha256": "9af4962ce159444067a2a6e762f100f68db8187c6f1c31aed3c2f1ad5a604a21",
+      "key_latex": "F_{\\text{net}}=\\frac{\\Delta p}{\\Delta t}",
+      "reference_latex": "F_{\\text{net}}=\\frac{\\Delta p}{\\Delta t}",
+      "scored": true
+    },
+    {
+      "id": "hw-34",
+      "page": 1,
+      "printed_number": 34,
+      "key_entry": 34,
+      "box": [
+        875,
+        1629,
+        1460,
+        1745
+      ],
+      "image_sha256": "c33d538fc85c8131660d2310bec05d74ff0805a1a5a4fce187d6c16c288bae1e",
+      "key_latex": "L=I\\omega",
+      "reference_latex": "L=I\\omega",
+      "scored": true
+    },
+    {
+      "id": "hw-35",
+      "page": 1,
+      "printed_number": 35,
+      "key_entry": 35,
+      "box": [
+        875,
+        1745,
+        1460,
+        1844
+      ],
+      "image_sha256": "59e42bbde1060dcbb03b394d4c1170616912f4f3d7449037d3d19888cb847209",
+      "key_latex": "m_1v_1+m_2v_2=m_1v'_1+m_2v'_2",
+      "reference_latex": "m_1v_1+m_2v_2=m_1v'_1+m_2v'_2",
+      "scored": true
+    },
+    {
+      "id": "hw-36",
+      "page": 1,
+      "printed_number": 36,
+      "key_entry": 36,
+      "box": [
+        875,
+        1844,
+        1460,
+        1947
+      ],
+      "image_sha256": "a893eb565fbdb62424965332e2a16047067c38edc1d35704b5dcf241b6c79c1e",
+      "key_latex": "W=fd",
+      "reference_latex": "W=fd",
+      "scored": true
+    }
+  ]
+}

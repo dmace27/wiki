@@ -94,6 +94,14 @@ break. These four pages show better prose recognition and continued need
 for visual transcription of the math. They cover one PDF and provide no
 estimate of corpus-wide accuracy or reviewer time savings.
 
+**Local formula follow-up.** On identical hand-cropped regions from these
+pages, UniMERNet Tiny and Vision each recovered 0/7 complete equations.
+With stroke thickening, UniMERNet lowered formula token edits to 61/188
+(32.4%) versus Vision's 97/188 (51.6%), but still failed 11/13 critical
+checks. UniMERNet recovered some fraction and summation structure. The
+opt-in pilot produces local draft LaTeX for review. See the
+[crop benchmark, setup, and review workflow](benchmarks/FORMULA_OCR.md).
+
 The initial Vision run inside the restricted process failed on all four
 sample pages. With access to the macOS recognition service, the same
 adapter recovered text locally. A repeat with `--require-review` produced

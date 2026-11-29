@@ -1,0 +1,57 @@
+{
+  "pdf_sha256": "c2705d1ba0d6ceb9381562f29012aa5ddd50110d5f7521c4aa3be6b96fc3df33",
+  "coordinate_size": [835, 1080],
+  "regions": [
+    {
+      "id": "02-union", "page": 2, "box": [57, 778, 262, 833],
+      "latex": "(A\\cup B)^c=A^c\\cap B^c",
+      "checks": {"first union": ["A\\cup B"], "first intersection": ["A^c\\cap B^c"]}
+    },
+    {
+      "id": "02-intersection", "page": 2, "box": [55, 844, 259, 886],
+      "latex": "(A\\cap B)^c=A^c\\cup B^c",
+      "checks": {"second intersection": ["A\\cap B"], "second union": ["A^c\\cup B^c"]}
+    },
+    {
+      "id": "06-no-match", "page": 6, "box": [17, 335, 443, 399],
+      "latex": "P(\\text{no matches})=\\frac{365\\cdot364\\cdot363\\ldots(365-k+1)}{365^k}",
+      "checks": {}
+    },
+    {
+      "id": "06-match", "page": 6, "box": [33, 401, 426, 468],
+      "latex": "P(\\text{match})=1-\\frac{365\\cdot364\\ldots(365-k+1)}{365^k}",
+      "checks": {
+        "complement subtraction": ["=1-"],
+        "product endpoint subtraction": ["365-k+1", "365-K+1"]
+      }
+    },
+    {
+      "id": "14-condition", "page": 14, "box": [303, 327, 366, 356],
+      "latex": "P(B)>0", "condition": true,
+      "checks": {"positive denominator condition": ["P(B)>0"]}
+    },
+    {
+      "id": "14-conditional", "page": 14, "box": [321, 379, 504, 452],
+      "latex": "P(A\\mid B)=\\frac{P(A\\cap B)}{P(B)}",
+      "checks": {"conditional bar": ["A\\mid B"], "joint event intersection": ["A\\cap B"]}
+    },
+    {
+      "id": "16-bayes", "page": 16, "box": [39, 579, 345, 658],
+      "latex": "P(A\\mid B)=\\frac{P(B\\mid A)P(A)}{P(B)}",
+      "checks": {
+        "reversed conditional bar": ["B\\mid A"],
+        "Bayes denominator": ["}{P(B)}", "/P(B)"]
+      }
+    },
+    {
+      "id": "16-condition", "page": 16, "box": [506, 789, 594, 834],
+      "latex": "P(A_i)>0", "condition": true,
+      "checks": {"partition positivity condition": ["P(A_i)>0"]}
+    },
+    {
+      "id": "16-total", "page": 16, "box": [322, 844, 568, 902],
+      "latex": "P(B)=\\sum_{i=1}^n P(B\\mid A_i)P(A_i)",
+      "checks": {"total probability summation": ["\\sum"]}
+    }
+  ]
+}
