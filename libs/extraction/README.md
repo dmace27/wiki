@@ -10,9 +10,8 @@ The extraction library implements MVP step 1B.
   receives a numbered `source_pages` row and a retained PNG under
   `.knowledge-compiler/pages/<source_version_id>/<run_id>/`.
 - Poppler's `pdftotext` attempts native extraction one page at a time.
-- Pages without usable native text are passed to the configured local
-  `OcrProvider`. The default adapter invokes Tesseract with the language from
-  `kc.json`.
+- Pages without usable native text and pages explicitly selected for OCR go
+  to the configured local `OcrProvider`.
 - Successful OCR is deliberately marked `ocr_unreviewed`. Failed or unusable
   OCR is stored as `failed` with empty text; it is never presented as native or
   reviewed text.
@@ -22,14 +21,56 @@ artifacts. Text must contain at least four visible bytes and two substantive
 characters before the pipeline skips OCR. Successful nonblank OCR remains
 review-gated as `ocr_unreviewed`, including short labels and formula fragments.
 
+## Configure handwriting OCR
+
+Use these `providers.ocr` settings in `kc.json`.
+
+```json
+{"default": "apple-vision", "language": "en-US"}
+```
+
+`apple-vision` uses the macOS 13+ on-device Vision framework at accurate
+recognition level, request revision 3, and with language correction disabled
+to avoid dictionary rewrites. It treats the image as text and returns Vision's
+observations as lines. The default `eng` value maps to `en-US`. Other Vision
+languages use the framework's language tags. For the Tesseract baseline,
+set `default` to `tesseract` and use a Tesseract language such as `eng`.
+The chosen provider is the only OCR engine tried.
+
+```sh
+kc init
+kc extract SOURCE_ID --ocr-page 2 --ocr-page 6 --ocr-page 14 --ocr-page 16
+kc review extraction SOURCE_ID --page 14 --open-image
+kc review extraction SOURCE_ID --page 14 --text-file corrected-14.txt
+```
+
+Use `--ocr-all` for a fully handwritten PDF. Use `--force` when applying the
+override to previously extracted pages. Migration 009 defaults existing pages
+to their prior native-first behavior and stores new OCR overrides per source
+version. Future forced runs keep those pages on the OCR path, while clearing
+their previous approval. Apply the selection again for a new source version.
+Pages outside the selection follow the native-first policy. Pair selected
+OCR with `--require-review` when embedded text across the PDF is suspect, or
+use `--review-page N` to hold individual pages' existing text for review.
+
+Compare each OCR draft against the page image. Use `--accept` only for a draft
+you have checked, or submit corrected UTF-8 text. A failed page can be
+transcribed with `--text-file`. See the [four-page benchmark](../../docs/PROBABILITY_WORKFLOW_ERROR_REPORT.md#2-tesseract-lost-prose-and-formulas-on-handwriting)
+for the remaining math and layout errors.
+
 ## Runtime dependencies
 
 `kc init` remains offline and does not require extraction tools. PDF extraction
-requires `pdftoppm` and `pdftotext` on `PATH`; OCR fallback requires
-`tesseract`. Missing or failing tools produce exit code 4 and a failed
+uses `pdftoppm` and `pdftotext` on `PATH`. Tesseract requires its executable
+and language data. Apple Vision ships with macOS and requires access to the
+system's local recognition service, which restrictive sandboxes may deny.
+Missing or failing tools can produce exit code 4 and a failed
 `extraction_runs` record. When rendering succeeds but OCR fails, the page image
 and an explicit failed page row are retained for later review or `--force`
-retry.
+retry. The CLI and run record include the first failed page's safe diagnostic
+for a fresh attempt. Pages that attempted OCR retain method `ocr`, including
+after correction. The retained image path contains the immutable extraction
+run ID, whose `extraction_runs.ocr_provider` column identifies the engine.
 
 Both PDF and OCR integrations are interfaces. Tests inject deterministic local
 adapters and command runners without contacting external services.

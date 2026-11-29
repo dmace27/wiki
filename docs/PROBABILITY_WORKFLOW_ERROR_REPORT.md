@@ -56,14 +56,79 @@ compilation. The error rate describes the sampled regions.
 [OCR result](../out/probability-workflow/extract-goodnotes-ocr.json),
 [scored samples](../out/probability-workflow/review/ocr-sample.txt).
 
-**Possible fixes.** Keep Tesseract as a printed-text baseline and benchmark
-local handwriting or vision adapters on the original images. Compare full
-pages, higher-resolution equation crops, and preprocessing for light ink on
-dark grids. Score prose character error, exact formula recovery, critical
-operator and inequality errors, invented text, and minutes to correct each
-page. Improve the review view so a user can compare the page, embedded text,
-and OCR candidate, edit the necessary lines, and retain image provenance.
-Require visual confirmation on uncertain math even if a second engine agrees.
+**Implemented.** The [extraction guide](../libs/extraction/README.md) covers
+the opt-in `apple-vision` provider and `--ocr-page N` / `--ocr-all` switches.
+Selected pages bypass embedded text, retain the rendered PNG and provider
+provenance, and stay out of compilation until reviewed. Tesseract remains
+the default. Apple documents that Vision recognition runs on-device.
+[Apple Vision text recognition](https://developer.apple.com/documentation/vision/recognizing-text-in-images).
+
+**November 29 pilot rerun.** Both providers used identical 150 DPI renders
+of the original PDF (matching image SHA-256 for all four pages). The Mac
+ran macOS 27.2.1 on arm64 with Poppler 26.11.0, Tesseract 5.5.5 (`eng`), and
+Apple Vision request revision 3 (`en-US`, accurate, language correction off).
+All four OCR drafts per provider were persisted as `ocr_unreviewed`. The
+automatic OCR attempt on physical page 1 found no usable text with either
+provider. Whole-PDF extraction took 12.26 seconds with Tesseract and 36.10
+seconds with Vision. The runs did not use identical sandbox conditions, and
+these elapsed times include Poppler rendering and native extraction.
+
+| Goodnotes page | Prose edits / reference chars, Tesseract → Vision | Exact formulas, Tesseract → Vision | Operator checks failed, Tesseract → Vision | Reviewer correction time |
+| --- | ---: | ---: | ---: | --- |
+| 2 | 39/90 → 20/90 | 0/2 → 0/2 | 4/4 → 4/4 | Unmeasured |
+| 6 | 111/226 → 29/226 | 0/2 → 0/2 | 2/2 → 1/2 | Unmeasured |
+| 14 | 30/62 → 9/62 | 0/1 → 0/1 | 2/3 → 3/3 | Unmeasured |
+| 16 | 35/69 → 11/69 | 0/2 → 0/2 | 4/4 → 3/4 | Unmeasured |
+| **Total** | **215/447 (48.1%) → 69/447 (15.4%)** | **0/7 → 0/7** | **12/13 → 11/13** | — |
+
+Prose CER is the aggregate Levenshtein distance on the same visually
+aligned excerpts as the original pilot, lowercased and normalized to
+space-separated alphanumeric tokens. Exact recovery matches the reviewed
+linear formula spelling after removing whitespace. The 13 targeted
+operator checks count missing or corrupt occurrences. The annotations
+account for a few explicit glyph equivalents and for the Bayes denominator
+appearing on its own line. For example, Vision wrote `P(B) > O` on page 14
+and `>o` on page 16, dropped page 6's complement subtraction, and read the
+total-probability summation as `7`. Column and fraction order could also
+break. These four pages show better prose recognition and continued need
+for visual transcription of the math. They cover one PDF and provide no
+estimate of corpus-wide accuracy or reviewer time savings.
+
+The initial Vision run inside the restricted process failed on all four
+sample pages. With access to the macOS recognition service, the same
+adapter recovered text locally. A repeat with `--require-review` produced
+identical sample text and image hashes for both providers. Compilation
+returned `no_evidence` before making a model request. Submitting the existing
+page 14 transcription through `kc review extraction` marked only that page
+reviewed and preserved its OCR method and image hash.
+
+No timed human correction session was conducted. The benchmark's `correct`
+command records per-page elapsed
+time from opening the image through submitting verified text. The historical
+manual transcriptions had no recorded timings.
+
+#### Reproduce the four-page benchmark
+
+After building `kc`, run from the repository root. Use a fresh output path
+per provider. The script retains the scratch project, image hashes, and raw
+OCR drafts. The checked-in alignments refer to one-based lines in the
+measured runs. Recheck them against the rendered pages if the output changes.
+
+```sh
+python3 docs/benchmarks/probability_ocr.py extract \
+  --kc build/dev/apps/kc/kc --pdf PorbabilityGoodnotes.pdf \
+  --provider apple-vision --output out/ocr-improvement/vision-repeat
+python3 docs/benchmarks/probability_ocr.py score \
+  --output out/ocr-improvement/vision-repeat \
+  --alignment docs/benchmarks/probability_ocr_vision.json
+python3 docs/benchmarks/probability_ocr.py correct \
+  --kc build/dev/apps/kc/kc --output out/ocr-improvement/vision-repeat --page 14
+```
+
+For Tesseract, use `--provider tesseract`, a fresh output path, and
+`probability_ocr_tesseract.json`. To measure correction times, repeat
+`correct` for all four pages in each scratch project. Record the reviewer
+and vary provider order across reviewers to account for familiarity.
 
 ### 3. Partial extraction obscured why specific pages failed
 

@@ -262,14 +262,14 @@ std::string page_snapshot(sqlite3* connection,
                           const domain::SourceVersionId& version_id) {
   Statement query(connection,
       "SELECT page_id, page_number, image_path, text, text_status, text_sha256, "
-      "evidence_revision, image_sha256, extraction_method, require_review FROM source_pages "
+      "evidence_revision, image_sha256, extraction_method, require_review, force_ocr FROM source_pages "
       "WHERE source_version_id = ? AND is_current = 1 ORDER BY page_number");
   query.bind_text(1, version_id.value);
   auto rows = nlohmann::json::array();
   while (query.step() == SQLITE_ROW) {
     rows.push_back({query.text(0), query.integer(1), query.text(2),
                     query.text(3), query.text(4), query.text(5),
-                    query.integer(6), query.text(7), query.text(8), query.integer(9)});
+                    query.integer(6), query.text(7), query.text(8), query.integer(9), query.integer(10)});
   }
   return rows.dump();
 }
@@ -281,7 +281,7 @@ std::vector<domain::ExtractedPage> read_existing_pages(
   Statement statement(
       connection,
       "SELECT page_id, page_number, image_path, text, text_status, text_sha256, image_sha256, "
-      "extraction_method, require_review "
+      "extraction_method, require_review, force_ocr "
       "FROM source_pages WHERE source_version_id = ? AND is_current = 1 ORDER BY page_number");
   statement.bind_text(1, version_id.value);
   std::vector<domain::ExtractedPage> pages;
@@ -293,7 +293,8 @@ std::vector<domain::ExtractedPage> read_existing_pages(
             static_cast<std::uint32_t>(statement.integer(1)),
         .text = statement.text(3),
         .extraction_method = domain::parse_extraction_method(statement.text(7)),
-        .require_review = statement.integer(8) != 0};
+        .require_review = statement.integer(8) != 0,
+        .force_ocr = statement.integer(9) != 0};
     if (!statement.is_null(2)) {
       page.image_path = domain::path_from_utf8(statement.text(2));
       if (!is_safe_relative(*page.image_path)) {
@@ -457,13 +458,13 @@ void upsert_page(sqlite3* connection,
       connection,
       "INSERT INTO source_pages("
       "page_id, source_version_id, page_number, image_path, text, "
-      "text_status, text_sha256, image_sha256, extraction_method, require_review) "
-      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+      "text_status, text_sha256, image_sha256, extraction_method, require_review, force_ocr) "
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
       "ON CONFLICT(source_version_id, page_number) WHERE is_current = 1 DO UPDATE SET "
       "image_path = excluded.image_path, text = excluded.text, "
       "text_status = excluded.text_status, text_sha256 = excluded.text_sha256, "
       "image_sha256 = excluded.image_sha256, extraction_method = excluded.extraction_method, "
-      "require_review = excluded.require_review, "
+      "require_review = excluded.require_review, force_ocr = excluded.force_ocr, "
       "evidence_revision = source_pages.evidence_revision + 1");
   statement.bind_text(1, page.page_id.value);
   statement.bind_text(2, page.source_version_id.value);
@@ -483,6 +484,7 @@ void upsert_page(sqlite3* connection,
   }
   statement.bind_text(9, domain::to_string(page.extraction_method));
   statement.bind_integer(10, page.require_review ? 1 : 0);
+  statement.bind_integer(11, page.force_ocr ? 1 : 0);
   static_cast<void>(statement.step());
 }
 
@@ -493,6 +495,7 @@ void persist_result(storage::Database& database,
                     const std::filesystem::path& root,
                     const std::vector<domain::ExtractedPage>& pages,
                     const std::size_t failed_pages,
+                    const std::string& ocr_error,
                     const bool new_revision) {
   database.execute("BEGIN IMMEDIATE;");
   try {
@@ -536,7 +539,7 @@ void persist_result(storage::Database& database,
         failed_pages == 0U
             ? std::string{}
             : "OCR failed or produced unusable text for " +
-                  std::to_string(failed_pages) + " page(s)";
+                  std::to_string(failed_pages) + " page(s). " + ocr_error;
     update_run(
         database.native_handle(), run_id, failed_pages != 0U, message);
     database.execute("COMMIT;");
@@ -562,22 +565,18 @@ Extractor::Extractor(std::filesystem::path project_root)
     : project_root_(
           std::filesystem::absolute(std::move(project_root)).lexically_normal()),
       config_(read_config(project_root_)),
-      pdf_adapter_(std::make_unique<PopplerPdfAdapter>()),
-      ocr_provider_(config_.providers.ocr.default_provider == "tesseract"
-                        ? std::make_unique<TesseractOcrProvider>(
-                              config_.providers.ocr.language)
-                        : nullptr) {
+      pdf_adapter_(std::make_unique<PopplerPdfAdapter>()) {
   if (!std::filesystem::is_regular_file(
           checked_state_path(project_root_, config_))) {
     throw ExtractionError(
         ExtractionErrorKind::invalid_project,
         "project state database does not exist; run 'kc init' first");
   }
-  if (!ocr_provider_) {
-    throw ExtractionError(
-        ExtractionErrorKind::invalid_project,
-        "unsupported local OCR provider: " +
-            config_.providers.ocr.default_provider);
+  try {
+    ocr_provider_ = make_local_ocr_provider(
+        config_.providers.ocr.default_provider, config_.providers.ocr.language);
+  } catch (const AdapterError& error) {
+    throw ExtractionError(ExtractionErrorKind::invalid_project, error.what());
   }
 }
 
@@ -604,7 +603,8 @@ Extractor::Extractor(std::filesystem::path project_root,
 
 ExtractionResult Extractor::extract(
     const domain::SourceId& source_id, const bool force,
-    const ExtractionReviewOverride& review_override) {
+    const ExtractionReviewOverride& review_override,
+    const ExtractionOcrOverride& ocr_override) {
   static_cast<void>(read_config(project_root_));
   storage::Database database(checked_state_path(project_root_, config_));
   // Both readers share one SQLite snapshot; no lock is held across adapters.
@@ -626,18 +626,24 @@ ExtractionResult Extractor::extract(
   }
   const bool has_review_override =
       review_override.all_pages || !review_override.page_numbers.empty();
-  if (has_review_override && source.kind != domain::SourceKind::pdf) {
+  const bool has_ocr_override =
+      ocr_override.all_pages || !ocr_override.page_numbers.empty();
+  if ((has_review_override || has_ocr_override) && source.kind != domain::SourceKind::pdf) {
     throw ExtractionError(ExtractionErrorKind::invalid_state,
-                          "extraction review overrides require a PDF source");
+                          "extraction overrides require a PDF source");
   }
   if (review_override.all_pages && !review_override.page_numbers.empty()) {
     throw ExtractionError(ExtractionErrorKind::invalid_state,
                           "choose either all pages or individual pages for review");
   }
+  if (ocr_override.all_pages && !ocr_override.page_numbers.empty()) {
+    throw ExtractionError(ExtractionErrorKind::invalid_state,
+                          "choose either all pages or individual pages for OCR");
+  }
   if (!force && !existing.empty()) {
-    if (has_review_override) {
+    if (has_review_override || has_ocr_override) {
       throw ExtractionError(ExtractionErrorKind::invalid_state,
-                            "source is already extracted; use --force to add a review override");
+                            "source is already extracted; use --force to add an extraction override");
     }
     return {
         .source_id = source.source_id,
@@ -676,6 +682,7 @@ ExtractionResult Extractor::extract(
     // own directory; previously published images are never overwritten.
     StagingDirectory output(project_root_ / output_directory);
     std::vector<domain::ExtractedPage> pages;
+    std::string ocr_error;
     if (source.kind != domain::SourceKind::pdf) {
       const auto text = read_source_text(retained_path);
       if (!domain::is_valid_source_text(text)) {
@@ -721,11 +728,19 @@ ExtractionResult Extractor::extract(
         throw ExtractionError(ExtractionErrorKind::invalid_state,
                               "review page number is outside the PDF page range");
       }
+      std::set<std::uint32_t> ocr_pages(
+          ocr_override.page_numbers.begin(), ocr_override.page_numbers.end());
+      if (!ocr_pages.empty() &&
+          (*ocr_pages.begin() == 0U || *ocr_pages.rbegin() > rendered_pages.size())) {
+        throw ExtractionError(ExtractionErrorKind::invalid_state,
+                              "OCR page number is outside the PDF page range");
+      }
       // A fresh extraction resets approval, but keeps the explicit policy for
       // this immutable source version, even when cited pages get new IDs.
       auto review_pages = requested_pages;
       for (const auto& page : existing) {
         if (page.require_review) review_pages.insert(page.page_number);
+        if (page.force_ocr) ocr_pages.insert(page.page_number);
       }
       pages.reserve(rendered_pages.size());
       const auto& image_directory = output_directory;
@@ -744,7 +759,9 @@ ExtractionResult Extractor::extract(
                 ("page-" + padded_page_number(rendered.page_number) + ".png"),
             .text_status = domain::TextStatus::failed,
             .require_review = review_override.all_pages ||
-                              review_pages.contains(rendered.page_number)};
+                              review_pages.contains(rendered.page_number),
+            .force_ocr = ocr_override.all_pages ||
+                         ocr_pages.contains(rendered.page_number)};
 
         if (rendered.page_number != pages.size() + 1U ||
             !domain::is_within(staging.path(), rendered.image_path) ||
@@ -758,12 +775,14 @@ ExtractionResult Extractor::extract(
             std::filesystem::copy_options::none);
 
         std::optional<std::string> native_text;
-        try {
-          native_text = pdf_adapter_->extract_native_text(
-              adapter_source, rendered.page_number, staging.path());
-        } catch (const AdapterError&) {
-          // Native extraction is opportunistic. A rendered page can still be
-          // recovered by OCR, so an adapter error here is page-local.
+        if (!page.force_ocr) {
+          try {
+            native_text = pdf_adapter_->extract_native_text(
+                adapter_source, rendered.page_number, staging.path());
+          } catch (const AdapterError&) {
+            // Native extraction is opportunistic for pages without an OCR
+            // override. A page with no usable text can still use OCR.
+          }
         }
         if (native_text && !domain::is_valid_source_text(*native_text)) {
           throw ExtractionError(ExtractionErrorKind::adapter_error,
@@ -774,20 +793,28 @@ ExtractionResult Extractor::extract(
           page.text_status = domain::TextStatus::native;
           page.extraction_method = domain::ExtractionMethod::native;
         } else {
+          page.extraction_method = domain::ExtractionMethod::ocr;
+          std::string failure;
           try {
-            const auto ocr = ocr_provider_->recognize(rendered.image_path);
+            auto ocr = ocr_provider_->recognize(rendered.image_path);
             if (!domain::is_valid_source_text(ocr.text)) {
               throw ExtractionError(ExtractionErrorKind::adapter_error,
                                     "OCR text must be UTF-8 without embedded NULs");
             }
-            if (ocr.succeeded && has_visible_text(ocr.text)) {
-              page.text = ocr.text;
+            if (!ocr.succeeded) {
+              failure = std::move(ocr.error_message);
+            } else if (has_visible_text(ocr.text)) {
+              page.text = std::move(ocr.text);
               page.text_status = domain::TextStatus::ocr_unreviewed;
-              page.extraction_method = domain::ExtractionMethod::ocr;
             }
           } catch (const AdapterError&) {
-            // A failed OCR adapter must still leave a durable failed page row
-            // beside its rendered evidence.
+            // Adapter exceptions can contain paths. Keep the failure local to
+            // the page and retain its image for correction or retry.
+          }
+          if (page.text_status == domain::TextStatus::failed && ocr_error.empty()) {
+            ocr_error = "Page " + std::to_string(page.page_number) + " (" +
+                        std::string(ocr_provider_->name()) + "): " +
+                        (failure.empty() ? "no usable OCR text" : failure);
           }
         }
         pages.push_back(std::move(page));
@@ -799,14 +826,15 @@ ExtractionResult Extractor::extract(
     source_import::verify_retained_file(project_root_ / config_.paths.sources,
                                       retained_path, source.sha256);
     persist_result(database, run_id, source.version_id, expected_snapshot,
-                   project_root_, pages, failed_pages, new_revision);
+                   project_root_, pages, failed_pages, ocr_error, new_revision);
     output.release();
     return {
         .source_id = source.source_id,
         .source_version_id = source.version_id,
         .run_id = run_id,
         .pages = std::move(pages),
-        .failed_pages = failed_pages};
+        .failed_pages = failed_pages,
+        .ocr_error = std::move(ocr_error)};
   } catch (const AdapterError& error) {
     mark_run_failed(database, run_id, "PDF or OCR adapter failed");
     throw ExtractionError(

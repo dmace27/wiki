@@ -7,6 +7,17 @@ add_library(kc_extraction STATIC
 
 add_library(kc::extraction ALIAS kc_extraction)
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+  target_sources(kc_extraction PRIVATE src/apple_vision_ocr.mm)
+  set_target_properties(kc_extraction PROPERTIES OBJCXX_STANDARD 23
+                                              OBJCXX_STANDARD_REQUIRED YES)
+  set_source_files_properties(src/apple_vision_ocr.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+  find_library(KC_VISION_FRAMEWORK Vision REQUIRED)
+  find_library(KC_FOUNDATION_FRAMEWORK Foundation REQUIRED)
+  target_link_libraries(kc_extraction PRIVATE ${KC_VISION_FRAMEWORK} ${KC_FOUNDATION_FRAMEWORK})
+  target_compile_definitions(kc_extraction PRIVATE KC_HAS_APPLE_VISION)
+endif()
+
 target_include_directories(
   kc_extraction
   PUBLIC

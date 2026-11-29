@@ -74,3 +74,22 @@ TEST_CASE("Poppler and Tesseract adapters use injectable local commands") {
         std::vector<std::string>{
             "fixture-renderer", "fixture-text", "fixture-ocr"});
 }
+
+TEST_CASE("local OCR selection uses the configured provider", "[ocr]") {
+  using kc::extraction::AdapterError;
+  using kc::extraction::make_local_ocr_provider;
+  CHECK(make_local_ocr_provider("tesseract", "eng")->name() == "tesseract");
+  CHECK_THROWS_AS(make_local_ocr_provider("remote-ocr", "eng"), AdapterError);
+#if defined(__APPLE__)
+  auto vision = make_local_ocr_provider("apple-vision", "kc-invalid-language");
+  CHECK(vision->name() == "apple-vision");
+  // Language validation fails before image recognition. No model run or
+  // fixture-specific OS recognition accuracy is required by this test.
+  const auto result = vision->recognize("unused.png");
+  CHECK_FALSE(result.succeeded);
+  CHECK(result.text.empty());
+  CHECK_FALSE(result.error_message.empty());
+#else
+  CHECK_THROWS_AS(make_local_ocr_provider("apple-vision", "eng"), AdapterError);
+#endif
+}

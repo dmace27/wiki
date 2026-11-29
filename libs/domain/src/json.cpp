@@ -225,7 +225,7 @@ void from_json(const Json& document, ExtractedPage& value) {
   require_shape(JsonContract::extracted_page, document);
   require_keys(document,
                {"page_id", "source_version_id", "page_number", "text", "text_status"},
-               {"image_path", "language", "extraction_method", "require_review"}, "");
+               {"image_path", "language", "extraction_method", "require_review", "force_ocr"}, "");
   value.page_id = {document.at("page_id").get<std::string>()};
   value.source_version_id = {document.at("source_version_id").get<std::string>()};
   value.page_number = read_unsigned<std::uint32_t>(document.at("page_number"), "/page_number", std::numeric_limits<std::uint32_t>::max());
@@ -245,6 +245,7 @@ void from_json(const Json& document, ExtractedPage& value) {
   value.language = document.value("language", "en");
   value.extraction_method = parse_extraction_method(document.value("extraction_method", "unknown"));
   value.require_review = document.value("require_review", false);
+  value.force_ocr = document.value("force_ocr", false);
   require_semantics(value);
 }
 
@@ -263,6 +264,9 @@ void to_json(Json& document, const ExtractedPage& value) {
   }
   if (value.require_review) {
     document["require_review"] = true;
+  }
+  if (value.force_ocr) {
+    document["force_ocr"] = true;
   }
 }
 

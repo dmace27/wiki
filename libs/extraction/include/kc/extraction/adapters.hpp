@@ -123,4 +123,9 @@ class TesseractOcrProvider final : public OcrProvider {
   std::string executable_;
 };
 
+/// Select one explicitly configured local engine. Unavailable and unknown
+/// providers report configuration errors instead of falling back.
+[[nodiscard]] std::unique_ptr<OcrProvider> make_local_ocr_provider(
+    std::string_view provider, const std::string& language);
+
 }  // namespace kc::extraction

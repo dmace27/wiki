@@ -21,6 +21,10 @@
 #endif
 
 namespace kc::extraction {
+#if defined(KC_HAS_APPLE_VISION)
+std::unique_ptr<OcrProvider> make_apple_vision_ocr_provider(std::string language);
+#endif
+
 namespace {
 
 std::string read_text_file(const std::filesystem::path& path) {
@@ -219,6 +223,21 @@ OcrResult TesseractOcrProvider::recognize(
         .error_message = "Tesseract OCR produced no text output"};
   }
   return {.succeeded = true, .text = read_text_file(output_path)};
+}
+
+std::unique_ptr<OcrProvider> make_local_ocr_provider(
+    const std::string_view provider, const std::string& language) {
+  if (provider == "tesseract") {
+    return std::make_unique<TesseractOcrProvider>(language);
+  }
+  if (provider == "apple-vision") {
+#if defined(KC_HAS_APPLE_VISION)
+    return make_apple_vision_ocr_provider(language);
+#else
+    throw AdapterError("Apple Vision OCR requires macOS 13 or later");
+#endif
+  }
+  throw AdapterError("unsupported local OCR provider: " + std::string(provider));
 }
 
 }  // namespace kc::extraction

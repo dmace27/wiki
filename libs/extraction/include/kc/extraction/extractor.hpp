@@ -38,6 +38,8 @@ struct ExtractionResult {
   bool reused{false};
   /// Count of pages explicitly persisted with `text_status = failed`.
   std::size_t failed_pages{0};
+  /// First failed page's safe diagnostic for a fresh extraction.
+  std::string ocr_error;
 };
 
 /// Select an entire PDF or specific physical pages for mandatory review.
@@ -46,9 +48,15 @@ struct ExtractionReviewOverride {
   std::vector<std::uint32_t> page_numbers;
 };
 
+/// Bypass embedded text on selected physical PDF pages, including on retries.
+struct ExtractionOcrOverride {
+  bool all_pages{false};
+  std::vector<std::uint32_t> page_numbers;
+};
+
 /// Converts the latest immutable version of a source into page-level state.
 ///
-/// The default constructor selects Poppler and the configured local Tesseract
+/// The default constructor selects Poppler and the configured local OCR
 /// provider. The injectable constructor keeps the pipeline independent of
 /// concrete rendering/OCR implementations.
 class Extractor {
@@ -64,10 +72,11 @@ class Extractor {
   /// Referenced pages/images remain immutable: forced extraction publishes new
   /// current identities with predecessor links instead of rewriting history.
   /// OCR failures still produce durable page rows with a failed status.
-  /// Applying an override to existing pages requires a forced extraction.
+  /// Applying either override to existing pages requires a forced extraction.
   [[nodiscard]] ExtractionResult extract(
       const domain::SourceId& source_id, bool force = false,
-      const ExtractionReviewOverride& review_override = {});
+      const ExtractionReviewOverride& review_override = {},
+      const ExtractionOcrOverride& ocr_override = {});
 
  private:
   std::filesystem::path project_root_;

@@ -19,7 +19,7 @@ Every command accepts:
 | `kc doctor` | none | Check config, writable paths, SQLite, Poppler, OCR, and configured local model. |
 | `kc status` | none | Show source, page, proposal, and article counts plus pending work. |
 | `kc import` | `FILE... [--source SOURCE_ID]` | Create new logical sources, or explicitly revise one source with exactly one file; retain immutable bytes. |
-| `kc extract` | `SOURCE_ID [--force] [--require-review \| --review-page N ...]` | Extract PDF pages and optionally require review before compilation. |
+| `kc extract` | `SOURCE_ID [--force] [--require-review \| --review-page N ...] [--ocr-all \| --ocr-page N ...]` | Extract PDF pages with optional page-level review and OCR overrides. |
 | `kc review extraction` | `SOURCE_ID [--page N] [--text TEXT | --text-file PATH | --accept] [--open-image]` | Inspect current image/text/status; accept unchanged or correct text. Cited corrections retain old identities. Mutations and image opening require `--page`. |
 | `kc compile` | `--concept TITLE [--source SOURCE_ID...] [--regenerate]` | Select new evidence and create a validated pending proposal; updates accumulate by default. `--regenerate` explicitly proposes replacement of an existing article. |
 | `kc proposal list` | `[--status STATUS]` | List proposals. |
@@ -138,9 +138,14 @@ reviewer. JSON extraction and review results include `extraction_method` and
 accepted or corrected. Unflagged native pages remain eligible, and OCR text
 continues to require review.
 
+Repeat `--ocr-page N` or use `--ocr-all` to bypass the embedded layer on the
+selected physical pages. The configured local provider runs on the retained
+render's source image. A failed attempt keeps the image and failed page state.
+Extraction JSON includes the persisted `force_ocr` override on successful runs.
+
 Run `kc init` to upgrade an existing project, then add `--force` to apply the
 override to an already extracted PDF. A forced extraction refreshes all pages,
-including previously reviewed text, and preserves explicit review flags for
+including previously reviewed text, and preserves explicit review and OCR flags for
 the same source version. Set the flags again when extracting a new revision.
 
 Proposal show/preview/list are read-only; approval, revoke, and reject change

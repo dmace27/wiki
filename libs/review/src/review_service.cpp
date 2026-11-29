@@ -486,9 +486,9 @@ PageCorrectionResult ReviewService::correct_page_text(
       static_cast<void>(retire.step());
       Statement copy(database.native_handle(),
           "INSERT INTO source_pages(page_id,source_version_id,page_number,image_path,text,text_status,"
-          "text_sha256,image_sha256,evidence_revision,supersedes_page_id,extraction_method,require_review) "
+          "text_sha256,image_sha256,evidence_revision,supersedes_page_id,extraction_method,require_review,force_ocr) "
           "SELECT ?,source_version_id,page_number,image_path,text,text_status,text_sha256,image_sha256,"
-          "evidence_revision,page_id,extraction_method,require_review FROM source_pages WHERE page_id = ?");
+          "evidence_revision,page_id,extraction_method,require_review,force_ocr FROM source_pages WHERE page_id = ?");
       copy.bind_text(1, corrected_page_id.value);
       copy.bind_text(2, page_id.value);
       static_cast<void>(copy.step());

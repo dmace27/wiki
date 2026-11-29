@@ -132,6 +132,8 @@ struct ExtractedPage {
   ExtractionMethod extraction_method{ExtractionMethod::unknown};
   /// Explicit policy that survives re-extraction. Review applies to one revision.
   bool require_review{false};
+  /// Explicitly bypass embedded text when extracting this PDF page again.
+  bool force_ocr{false};
 };
 
 struct Citation {

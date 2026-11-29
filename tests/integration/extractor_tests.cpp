@@ -79,7 +79,13 @@ class FakeOcrProvider final : public kc::extraction::OcrProvider {
       const std::filesystem::path& image_path) override {
     ++calls;
     if (image_path.filename() == "rendered-2.png") {
-      return {.succeeded = true, .text = "OCR recovered page two"};
+      return {.succeeded = true, .text = "Probability OCR recovered page two"};
+    }
+    if (image_path.filename() == "rendered-4.png") {
+      return {.error_message = "fixture recognizer could not read page"};
+    }
+    if (image_path.filename() == "rendered-5.png") {
+      return {.succeeded = true, .text = " \n\t"};
     }
     throw kc::extraction::AdapterError("intentional OCR test failure");
   }
@@ -183,7 +189,7 @@ TEST_CASE("every PDF page is rendered and failed OCR remains explicitly failed")
   CHECK(result.pages[1].page_number == 2);
   CHECK(result.pages[1].text_status ==
         kc::domain::TextStatus::ocr_unreviewed);
-  CHECK(result.pages[1].text == "OCR recovered page two");
+  CHECK(result.pages[1].text == "Probability OCR recovered page two");
   CHECK(result.pages[2].page_number == 3);
   CHECK(result.pages[2].text_status == kc::domain::TextStatus::failed);
   CHECK(result.pages[2].text.empty());
@@ -289,6 +295,80 @@ TEST_CASE("suspect native PDF text requires review alongside usable typeset page
   evidence = compiler.select_evidence(options);
   REQUIRE(evidence.size() == 1);
   CHECK(evidence.front().page_number == 1);
+}
+
+TEST_CASE("explicit OCR bypasses suspect embedded text and retains review gates",
+          "[ocr][extraction-review]") {
+  using kc::domain::ExtractionMethod;
+  using kc::domain::TextStatus;
+  using kc::extraction::ExtractionError;
+  kc::test::TemporaryDirectory temporary;
+  const auto root = temporary.path() / "project";
+  const auto initialized = kc::storage::initialize_project(init_options(root));
+  const auto pdf_path = temporary.path() / "mixed.pdf";
+  write_file(pdf_path, "%PDF mixed fixture");
+  kc::source_import::SourceImporter importer(root);
+  const auto source = importer.import_file(pdf_path).source.source_id;
+  auto pdf = std::make_unique<FakePdfAdapter>(
+      std::vector<std::optional<std::string>>{
+          "Probability textbook page", "Probability wrong operator",
+          "Probability more textbook prose", "Probability wrong inequality",
+          "Probability more dubious text"});
+  auto* pdf_observer = pdf.get();
+  kc::extraction::Extractor extractor(
+      root, std::move(pdf), std::make_unique<FakeOcrProvider>());
+  CHECK_THROWS_AS(extractor.extract(source, false, {}, {.page_numbers = {6}}),
+                  ExtractionError);
+  const auto result = extractor.extract(source, false, {}, {.page_numbers = {2, 4, 5}});
+  REQUIRE(result.pages.size() == 5);
+  CHECK(pdf_observer->native_calls == 2);
+  CHECK(result.failed_pages == 2);
+  CHECK(result.ocr_error == "Page 4 (fake-ocr): fixture recognizer could not read page");
+  CHECK(result.pages[0].text_status == TextStatus::native);
+  CHECK(result.pages[1].force_ocr);
+  CHECK(result.pages[1].text_status == TextStatus::ocr_unreviewed);
+  CHECK(result.pages[1].extraction_method == ExtractionMethod::ocr);
+  for (const auto index : {3U, 4U}) {
+    const auto& page = result.pages[index];
+    CHECK(page.text_status == TextStatus::failed);
+    CHECK(page.extraction_method == ExtractionMethod::ocr);
+    CHECK(page.text.empty());
+    REQUIRE(page.image_path);
+    CHECK(std::filesystem::is_regular_file(root / *page.image_path));
+  }
+  kc::storage::Database database(initialized.state_path);
+  CHECK(database.scalar_text(
+            "SELECT ocr_provider FROM extraction_runs ORDER BY rowid DESC LIMIT 1") ==
+        "fake-ocr");
+  kc::compiler::Compiler compiler(root);
+  const kc::compiler::CompileOptions options{
+      .concept_title = "Probability", .source_ids = {source}};
+  const auto before = compiler.select_evidence(options);
+  REQUIRE(before.size() == 2);
+  for (const auto& evidence : before) {
+    CHECK((evidence.page_number == 1 || evidence.page_number == 3));
+  }
+  kc::review::ReviewService reviewer(root);
+  CHECK_THROWS_AS(reviewer.accept_page_text(source, 4), kc::review::ReviewError);
+  static_cast<void>(reviewer.accept_page_text(source, 2));
+  static_cast<void>(reviewer.correct_page_text(source, 4, "Probability P(B) > 0"));
+  const auto reviewed = reviewer.review_extraction(source);
+  CHECK(reviewed.pages[1].extraction_method == ExtractionMethod::ocr);
+  CHECK(reviewed.pages[3].extraction_method == ExtractionMethod::ocr);
+  CHECK(reviewed.pages[3].image_path == result.pages[3].image_path);
+  CHECK(compiler.select_evidence(options).size() == 4);
+
+  CHECK_THROWS_AS(extractor.extract(source, false, {}, {.all_pages = true}),
+                  ExtractionError);
+  const auto retry = extractor.extract(source, true);
+  CHECK(retry.pages[1].text_status == TextStatus::ocr_unreviewed);
+  CHECK(retry.pages[3].text_status == TextStatus::failed);
+  CHECK(pdf_observer->native_calls == 4);
+  CHECK(compiler.select_evidence(options).size() == 2);
+  const auto all = extractor.extract(source, true, {}, {.all_pages = true});
+  CHECK(all.failed_pages == 4);
+  CHECK(pdf_observer->native_calls == 4);
+  CHECK(compiler.select_evidence(options).empty());
 }
 
 TEST_CASE("extraction is idempotent and force preserves stable page IDs") {

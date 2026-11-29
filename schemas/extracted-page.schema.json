@@ -49,6 +49,9 @@
     "require_review": {
       "type": "boolean"
     },
+    "force_ocr": {
+      "type": "boolean"
+    },
     "language": {
       "type": "string",
       "default": "en",

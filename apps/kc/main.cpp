@@ -152,6 +152,7 @@ nlohmann::json extraction_success_json(
          {"text", page.text},
          {"text_status", kc::domain::to_string(page.text_status)},
          {"extraction_method", kc::domain::to_string(page.extraction_method)},
+         {"force_ocr", page.force_ocr},
          {"needs_review", kc::domain::needs_extraction_review(
                               page.text_status, page.require_review)}});
   }
@@ -178,7 +179,9 @@ nlohmann::json extraction_failure_json(
       {"command", "extract"},
       {"error",
        {{"code", "ocr_failed"},
-        {"message", "OCR failed or produced unusable text for one or more pages"},
+        {"message", result.ocr_error.empty()
+                        ? "OCR failed or produced unusable text for one or more pages"
+                        : result.ocr_error},
         {"source_id", result.source_id.value},
         {"source_version_id", result.source_version_id.value},
         {"failed_pages", result.failed_pages},
@@ -672,6 +675,7 @@ int main(const int argc, char** argv) {
   std::string extract_source_id;
   bool force_extraction = false;
   kc::extraction::ExtractionReviewOverride review_override;
+  kc::extraction::ExtractionOcrOverride ocr_override;
   extract_command->add_option("SOURCE_ID", extract_source_id, "Imported source ID")
       ->required();
   extract_command->add_flag(
@@ -685,6 +689,15 @@ int main(const int argc, char** argv) {
       ->type_size(1)
       ->check(CLI::PositiveNumber)
       ->excludes(all_review_pages);
+  auto* all_ocr_pages = extract_command->add_flag(
+      "--ocr-all", ocr_override.all_pages,
+      "Bypass embedded text and use the configured OCR provider on all PDF pages");
+  extract_command->add_option(
+      "--ocr-page", ocr_override.page_numbers,
+      "Bypass embedded text and use OCR on this physical PDF page (repeatable)")
+      ->type_size(1)
+      ->check(CLI::PositiveNumber)
+      ->excludes(all_ocr_pages);
 
   auto* compile_command = app.add_subcommand(
       "compile", "Select evidence and create a validated pending proposal");
@@ -978,7 +991,7 @@ int main(const int argc, char** argv) {
 
       kc::extraction::Extractor extractor(project);
       const auto result = extractor.extract(
-          kc::domain::SourceId{extract_source_id}, force_extraction, review_override);
+          kc::domain::SourceId{extract_source_id}, force_extraction, review_override, ocr_override);
       if (!json_output && !quiet) {
         const auto pending = std::ranges::count_if(result.pages, [](const auto& page) {
           return kc::domain::needs_extraction_review(page.text_status, page.require_review);
@@ -994,6 +1007,7 @@ int main(const int argc, char** argv) {
         } else {
           std::cerr << "kc extract: " << result.failed_pages
                     << " page(s) failed OCR; failed page state was retained\n";
+          if (!result.ocr_error.empty()) std::cerr << result.ocr_error << '\n';
         }
         return 4;
       }

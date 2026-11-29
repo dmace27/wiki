@@ -18,9 +18,9 @@ TEST_CASE("initial migration creates the documented database and is idempotent")
   const auto first = migrations.apply_all();
   const auto second = migrations.apply_all();
 
-  REQUIRE(first.applied_versions == std::vector<int>{1, 2, 3, 4, 5, 6, 7, 8});
+  REQUIRE(first.applied_versions == std::vector<int>{1, 2, 3, 4, 5, 6, 7, 8, 9});
   CHECK(second.applied_versions.empty());
-  CHECK(database.scalar_integer("SELECT COUNT(*) FROM schema_migrations;") == 8);
+  CHECK(database.scalar_integer("SELECT COUNT(*) FROM schema_migrations;") == 9);
   CHECK(database.scalar_integer(
             "SELECT COUNT(*) FROM pragma_table_info('proposals') "
             "WHERE name = 'review_reason';") == 1);
@@ -73,7 +73,7 @@ TEST_CASE("proposal review migration upgrades an existing version-one project") 
       "'2026-08-11T12:00:00Z')");
 
   kc::storage::MigrationRunner upgrade(database, KC_TEST_MIGRATIONS_DIR);
-  CHECK(upgrade.apply_all().applied_versions == std::vector<int>{2, 3, 4, 5, 6, 7, 8});
+  CHECK(upgrade.apply_all().applied_versions == std::vector<int>{2, 3, 4, 5, 6, 7, 8, 9});
   CHECK(database.scalar_integer("SELECT COUNT(*) FROM proposals") == 1);
   CHECK(database.scalar_integer(
             "SELECT COUNT(*) FROM pragma_table_info('proposals') "
@@ -109,7 +109,7 @@ TEST_CASE("source identity migration preserves historical evidence and latest or
       "INSERT INTO apply_runs VALUES ('apply_old','prp_old','art_old',NULL,'hash',NULL,'t');");
 
   kc::storage::MigrationRunner upgrade(database, KC_TEST_MIGRATIONS_DIR);
-  CHECK(upgrade.apply_all().applied_versions == std::vector<int>{3, 4, 5, 6, 7, 8});
+  CHECK(upgrade.apply_all().applied_versions == std::vector<int>{3, 4, 5, 6, 7, 8, 9});
   CHECK(upgrade.apply_all().applied_versions.empty());
   CHECK(database.scalar_integer("PRAGMA foreign_keys") == 1);
   CHECK(database.scalar_integer("SELECT COUNT(*) FROM pragma_foreign_key_check") == 0);
@@ -168,7 +168,7 @@ TEST_CASE("review migration preserves historical page rows and all foreign-key p
   database.execute("INSERT INTO proposals(proposal_id,operation,payload_json,status,created_at) VALUES ('prp_legacy','create_article','{}','rejected','t');");
   database.execute("INSERT INTO proposal_citations VALUES ('prp_legacy','example',0,'pg_legacy',0,3,'old');");
   database.execute("INSERT INTO proposal_evidence VALUES ('prp_legacy','pg_legacy',12,'texthash','imagehash','sourcehash');");
-  REQUIRE(kc::storage::MigrationRunner(database,KC_TEST_MIGRATIONS_DIR).apply_all().applied_versions == std::vector<int>{6, 7, 8});
+  REQUIRE(kc::storage::MigrationRunner(database,KC_TEST_MIGRATIONS_DIR).apply_all().applied_versions == std::vector<int>{6, 7, 8, 9});
   CHECK(database.scalar_integer("SELECT rowid FROM source_pages") == 27);
   CHECK(database.scalar_integer("SELECT evidence_revision FROM source_pages") == 12);
   CHECK(database.scalar_integer("SELECT is_current FROM source_pages") == 1);
@@ -224,16 +224,18 @@ TEST_CASE("extraction review override upgrades populated version-seven pages") {
       "('p3','sv_notes',3,'reviewed','h3'),('p4','sv_notes',4,'failed','h4');");
 
   kc::storage::MigrationRunner upgrade(database, KC_TEST_MIGRATIONS_DIR);
-  REQUIRE(upgrade.apply_all().applied_versions == std::vector<int>{8});
+  REQUIRE(upgrade.apply_all().applied_versions == std::vector<int>{8, 9});
   // Only native and unreviewed OCR rows identify how the old text was obtained.
   CHECK(database.scalar_text(
       "SELECT group_concat(text_status || '/' || extraction_method, ',') FROM "
       "(SELECT * FROM source_pages ORDER BY page_number)") ==
       "native/native,ocr_unreviewed/ocr,reviewed/unknown,failed/unknown");
   CHECK(database.scalar_integer("SELECT COUNT(*) FROM source_pages WHERE require_review = 0") == 4);
+  CHECK(database.scalar_integer("SELECT COUNT(*) FROM source_pages WHERE force_ocr = 0") == 4);
 
   // Reopening an upgraded project must preserve flags set after migration.
-  database.execute("UPDATE source_pages SET require_review = 1 WHERE page_id = 'p1'");
+  database.execute("UPDATE source_pages SET require_review = 1, force_ocr = 1 WHERE page_id = 'p1'");
   CHECK(upgrade.apply_all().applied_versions.empty());
   CHECK(database.scalar_integer("SELECT require_review FROM source_pages WHERE page_id = 'p1'") == 1);
+  CHECK(database.scalar_integer("SELECT force_ocr FROM source_pages WHERE page_id = 'p1'") == 1);
 }
