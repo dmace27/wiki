@@ -20,7 +20,7 @@ Every command accepts:
 | `kc status` | none | Show source, page, proposal, and article counts plus pending work. |
 | `kc import` | `FILE... [--source SOURCE_ID]` | Create new logical sources, or explicitly revise one source with exactly one file; retain immutable bytes. |
 | `kc extract` | `SOURCE_ID [--force] [--require-review \| --review-page N ...] [--ocr-all \| --ocr-page N ...]` | Extract PDF pages with optional page-level review and OCR overrides. |
-| `kc review extraction` | `SOURCE_ID [--page N] [--text TEXT | --text-file PATH | --accept] [--open-image]` | Inspect current image/text/status; accept unchanged or correct text. Cited corrections retain old identities. Mutations and image opening require `--page`. |
+| `kc review extraction` | `SOURCE_ID [--page N] [--text TEXT \| --text-file PATH \| --accept \| --draft-out PATH] [--preview] [--expect-text-sha256 SHA256] [--open-image]` | Inspect current image/text/status; export a draft, preview a correction's diff, accept unchanged, or correct text. Cited corrections retain old identities. Every option except listing requires `--page`. |
 | `kc compile` | `--concept TITLE [--source SOURCE_ID...] [--regenerate]` | Select new evidence and create a validated pending proposal; updates accumulate by default. `--regenerate` explicitly proposes replacement of an existing article. |
 | `kc proposal list` | `[--status STATUS]` | List proposals. |
 | `kc proposal show` | `PROPOSAL_ID [--allow-overwrite-user-file]` | Show exact Markdown/diff, destination/collisions/validation, citations, and preview token. |
@@ -40,7 +40,9 @@ kc init --vault ./vault
 kc import "./Probability Notes Week 8.pdf"
 kc extract src_01j...
 kc review extraction src_01j...
-kc review extraction src_01j... --page 3 --text-file corrected-page.txt
+kc review extraction src_01j... --page 3 --draft-out page-3.txt --open-image
+kc review extraction src_01j... --page 3 --text-file page-3.txt --expect-text-sha256 DRAFT_SHA256 --preview
+kc review extraction src_01j... --page 3 --text-file page-3.txt --expect-text-sha256 DRAFT_SHA256
 kc compile --concept "Markov Chains"
 kc proposal show prp_01j...
 kc proposal approve prp_01j... --preview PREVIEW_SHA256
@@ -129,6 +131,12 @@ Referenced text/images remain immutable: corrections and forced retries create
 new current page identities linked to retained historical pages. `--accept`
 records inspected text unchanged. `--open-image` launches the verified selected
 image with direct argv while showing extracted text/status in the terminal.
+`--draft-out PATH` writes the current text exactly to a new file and refuses to
+replace an existing one. `--preview` with `--text` or `--text-file` returns
+`result.correction_preview` (diff, draft and corrected hashes, method, and
+whether a new page identity would be created) and changes no state.
+`--expect-text-sha256` binds a preview, correction, or acceptance to the draft
+the reviewer inspected; a changed draft fails with exit 3 (`invalid_state`).
 
 Use `kc extract SOURCE_ID --require-review` for a PDF with a suspect text
 layer, or repeat `--review-page N` to flag specific physical pages in a mixed

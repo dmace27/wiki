@@ -2,6 +2,7 @@
 #include "kc/domain/json.hpp"
 #include "kc/domain/path.hpp"
 #include "kc/extraction/extractor.hpp"
+#include "kc/import/sha256.hpp"
 #include "kc/import/source_importer.hpp"
 #include "kc/review/review_service.hpp"
 #include "kc/search/search_index.hpp"
@@ -13,6 +14,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -601,6 +603,44 @@ std::string read_correction_file(const std::filesystem::path& path) {
   return text;
 }
 
+/// Write an OCR draft for editing exactly as stored. Never replace an existing
+/// file: it may hold a reviewer's unsubmitted corrections.
+void write_new_draft_file(const std::filesystem::path& path, const std::string_view text) {
+#if defined(_WIN32)
+  std::FILE* output = _wfopen(path.c_str(), L"wbx");
+#else
+  std::FILE* output = std::fopen(path.c_str(), "wbx");  // "x": fail if it exists.
+#endif
+  if (output == nullptr) {
+    throw kc::review::ReviewError(
+        kc::review::ReviewErrorKind::invalid_input,
+        std::filesystem::exists(path)
+            ? "draft file already exists; choose a new path so unsubmitted edits are kept: " + path.string()
+            : "could not create draft file: " + path.string());
+  }
+  const auto written = std::fwrite(text.data(), 1, text.size(), output);
+  if (std::fclose(output) != 0 || written != text.size()) {
+    throw kc::review::ReviewError(kc::review::ReviewErrorKind::invalid_input,
+                                  "could not write complete draft file: " + path.string());
+  }
+}
+
+/// Serialize a read-only correction preview for scripts and a future UI.
+nlohmann::json correction_preview_json(const kc::review::PageCorrectionPreview& preview) {
+  return {{"page_id", preview.page.page_id.value},
+          {"page_number", preview.page.page_number},
+          {"text_status", kc::domain::to_string(preview.page.text_status)},
+          {"extraction_method", kc::domain::to_string(preview.page.extraction_method)},
+          {"draft_text_sha256", preview.draft_text_sha256},
+          {"corrected_text_sha256", preview.corrected_text_sha256},
+          {"unchanged", preview.unchanged},
+          {"diff", preview.diff},
+          {"creates_new_page_identity", preview.creates_new_page_identity},
+          {"compile_eligible_now", preview.compile_eligible_now},
+          {"text_status_after_submit", "reviewed"},
+          {"compile_eligible_after_submit", true}};
+}
+
 /// Discover a project while preserving review-specific error classification.
 void discover_review_project_if_unspecified(
     std::filesystem::path& project, const CLI::Option& project_option,
@@ -741,10 +781,28 @@ int main(const int argc, char** argv) {
   correction_text_option->needs(review_page_option)->excludes(correction_file_option);
   correction_file_option->needs(review_page_option)->excludes(correction_text_option);
 
-  review_extraction_command->add_flag("--accept", accept_extraction_text,
+  auto* accept_option = review_extraction_command->add_flag("--accept", accept_extraction_text,
       "Record reviewed text unchanged")->needs(review_page_option)->excludes(correction_text_option)->excludes(correction_file_option);
   review_extraction_command->add_flag("--open-image", open_extraction_image,
       "Open the selected page in the default image viewer")->needs(review_page_option);
+  // Correction loop: export the draft, edit it beside the image, preview the
+  // diff, then submit bound to the exported draft's hash.
+  std::filesystem::path draft_output_file;
+  bool preview_correction = false;
+  std::string expected_draft_sha256;
+  auto* draft_output_option = review_extraction_command->add_option(
+      "--draft-out", draft_output_file,
+      "Write the selected page's current text exactly to a new file for editing");
+  draft_output_option->needs(review_page_option)
+      ->excludes(correction_text_option)->excludes(correction_file_option)->excludes(accept_option);
+  auto* preview_correction_option = review_extraction_command->add_flag(
+      "--preview", preview_correction,
+      "With --text or --text-file, show the diff against the current draft without submitting");
+  preview_correction_option->needs(review_page_option)->excludes(accept_option)->excludes(draft_output_option);
+  auto* expected_draft_option = review_extraction_command->add_option(
+      "--expect-text-sha256", expected_draft_sha256,
+      "Refuse to preview, correct, or accept if the draft's text SHA-256 differs");
+  expected_draft_option->needs(review_page_option)->excludes(draft_output_option);
 
   auto* proposal_command =
       app.add_subcommand("proposal", "Review immutable article proposals");
@@ -1063,20 +1121,38 @@ int main(const int argc, char** argv) {
       discover_review_project_if_unspecified(project, *project_option,
                                              "review extraction");
       kc::review::ReviewService reviewer(project);
+      const kc::domain::SourceId source_id{review_source_id};
       std::optional<kc::review::PageCorrectionResult> correction;
+      std::optional<kc::review::PageCorrectionPreview> correction_preview;
       const auto has_inline_correction = correction_text_option->count() != 0U;
       const auto has_file_correction = correction_file_option->count() != 0U;
+      const auto expected_draft = expected_draft_option->count() == 0U
+                                      ? std::optional<std::string>{}
+                                      : std::optional<std::string>{expected_draft_sha256};
+      if (preview_correction && !has_inline_correction && !has_file_correction) {
+        throw kc::review::ReviewError(kc::review::ReviewErrorKind::invalid_input,
+                                      "--preview requires --text or --text-file");
+      }
+      if (expected_draft && !preview_correction && !accept_extraction_text &&
+          !has_inline_correction && !has_file_correction) {
+        throw kc::review::ReviewError(kc::review::ReviewErrorKind::invalid_input,
+            "--expect-text-sha256 requires --text, --text-file, or --accept");
+      }
       if (has_inline_correction || has_file_correction) {
         auto text = has_file_correction
                         ? read_correction_file(correction_text_file)
                         : correction_text;
-        correction = reviewer.correct_page_text(
-            kc::domain::SourceId{review_source_id}, review_page_number,
-            std::move(text));
+        if (preview_correction) {
+          correction_preview = reviewer.preview_page_correction(
+              source_id, review_page_number, text, expected_draft);
+        } else {
+          correction = reviewer.correct_page_text(
+              source_id, review_page_number, std::move(text), std::nullopt, expected_draft);
+        }
       }
 
       if (accept_extraction_text) correction = reviewer.accept_page_text(
-          kc::domain::SourceId{review_source_id}, review_page_number);
+          source_id, review_page_number, expected_draft);
       std::optional<std::filesystem::path> opened_image;
       const auto review = reviewer.review_extraction(
           kc::domain::SourceId{review_source_id});
@@ -1094,6 +1170,19 @@ int main(const int argc, char** argv) {
                 std::to_string(*selected_page));
       }
 
+      // Export from the same verified snapshot shown and opened, and print
+      // its hash so later preview/submit commands are bound to it. Write it
+      // before opening the image so a refused export opens no viewer.
+      std::optional<std::filesystem::path> draft_path;
+      std::optional<std::string> draft_sha256;
+      if (draft_output_option->count() != 0U) {
+        const auto page = std::ranges::find_if(review.pages, [&](const auto& item) {
+          return item.page_number == review_page_number;
+        });
+        draft_path = std::filesystem::absolute(draft_output_file);
+        write_new_draft_file(*draft_path, page->text);
+        draft_sha256 = kc::source_import::sha256_text(page->text);
+      }
       if (open_extraction_image) {
         const auto page = std::ranges::find_if(review.pages, [&](const auto& item) {
           return item.page_number == review_page_number;
@@ -1101,11 +1190,88 @@ int main(const int argc, char** argv) {
         kc::extraction::LocalCommandRunner runner;
         opened_image = reviewer.open_page_image(*page, runner);
       }
+
+      const auto page_command = project_command(project) + " review extraction " +
+                                review.source_id.value + " --page " +
+                                std::to_string(review_page_number);
+      // Copyable next steps for the export → edit → preview → submit loop.
+      const auto next_steps = [&](const std::filesystem::path& file, const std::string& hash) {
+        const auto edit = " --text-file " + terminal_argument(kc::domain::path_to_utf8(file)) +
+                          " --expect-text-sha256 " + hash;
+        return nlohmann::json{{"preview", page_command + edit + " --preview"},
+                              {"submit", page_command + edit},
+                              {"accept_unchanged", page_command + " --accept --expect-text-sha256 " + hash}};
+      };
+
       if (json_output) {
         auto output = extraction_review_success_json(review, correction, selected_page, project);
         output["result"]["opened_image"] = opened_image
             ? nlohmann::json(kc::domain::path_to_utf8(*opened_image)) : nlohmann::json(nullptr);
+        if (draft_path) {
+          output["result"]["draft"] = {{"path", kc::domain::path_to_utf8(*draft_path)},
+                                       {"text_sha256", *draft_sha256},
+                                       {"commands", next_steps(*draft_path, *draft_sha256)}};
+        }
+        if (correction_preview) {
+          auto preview = correction_preview_json(*correction_preview);
+          if (has_file_correction) {
+            preview["submit_command"] = next_steps(std::filesystem::absolute(correction_text_file),
+                                                   correction_preview->draft_text_sha256)["submit"];
+          }
+          output["result"]["correction_preview"] = std::move(preview);
+        }
         std::cout << output.dump() << '\n';
+      } else if (!quiet && correction_preview) {
+        // A preview replaces the full text dump with the change itself, kept
+        // beside the image path and the provenance a submission preserves.
+        const auto& preview = *correction_preview;
+        const auto& page = preview.page;
+        std::cout << "Correction preview (not submitted): " << review.display_name << " ("
+                  << review.source_id.value << ")\n"
+                  << "\nPage " << page.page_number << " [" << kc::domain::to_string(page.text_status)
+                  << (preview.compile_eligible_now ? ", eligible for compilation" : ", excluded from compilation")
+                  << "]\nExtraction method: " << kc::domain::to_string(page.extraction_method)
+                  << " (kept on submission)\nImage: "
+                  << (page.image_path ? kc::domain::path_to_utf8(std::filesystem::absolute(project / *page.image_path))
+                                      : "unavailable for this source")
+                  << "\nDraft text SHA-256: " << preview.draft_text_sha256 << '\n';
+        if (page.image_path && !open_extraction_image) {
+          std::cout << "Open image: " << page_command << " --open-image\n";
+        }
+        std::cout << "\n" << (preview.unchanged
+                                  ? "No text changes; submitting records the draft as reviewed unchanged.\n"
+                                  : "Changes from draft:\n" + preview.diff);
+        std::cout << "\nAfter submission: reviewed, eligible for compilation"
+                  << (preview.creates_new_page_identity
+                          ? "; cited draft is retained and a new current page is created"
+                          : "")
+                  << ".\n";
+        if (has_file_correction) {
+          std::cout << "Submit: " << next_steps(std::filesystem::absolute(correction_text_file),
+                                                preview.draft_text_sha256)["submit"].get<std::string>()
+                    << '\n';
+        } else {
+          std::cout << "Submit: rerun without --preview and with --expect-text-sha256 "
+                    << preview.draft_text_sha256 << '\n';
+        }
+      } else if (!quiet && draft_path) {
+        std::cout << "Wrote page " << review_page_number << " draft of " << review.display_name
+                  << " to " << kc::domain::path_to_utf8(*draft_path)
+                  << "\nDraft text SHA-256: " << *draft_sha256 << '\n';
+        const auto page = std::ranges::find_if(review.pages, [&](const auto& item) {
+          return item.page_number == review_page_number;
+        });
+        std::cout << "Status: " << kc::domain::to_string(page->text_status)
+                  << "; extraction method: " << kc::domain::to_string(page->extraction_method) << '\n';
+        if (page->image_path) {
+          std::cout << "Image: " << kc::domain::path_to_utf8(std::filesystem::absolute(project / *page->image_path)) << '\n';
+          if (!open_extraction_image) std::cout << "Open image: " << page_command << " --open-image\n";
+        }
+        const auto commands = next_steps(*draft_path, *draft_sha256);
+        std::cout << "\nEdit the file while comparing it with the image, then:\n"
+                  << "Preview: " << commands["preview"].get<std::string>() << '\n'
+                  << "Submit:  " << commands["submit"].get<std::string>() << '\n'
+                  << "Or accept the draft unchanged: " << commands["accept_unchanged"].get<std::string>() << '\n';
       } else if (!quiet) {
         std::cout << "Extraction review: " << review.display_name << " ("
                   << review.source_id.value << ")\n";

@@ -144,6 +144,49 @@ It refuses failed/empty extraction text. Acceptance binds the page ID and text
 hash inspected by the service so a concurrent correction is not accidentally
 accepted. Text replacement still supports visible UTF-8 without NULs.
 
+## Correct an OCR draft against its page
+
+Exporting, previewing, and submitting form one loop bound to the draft the
+reviewer actually compared with the image:
+
+```bash
+kc review extraction SOURCE_ID --page 14 --draft-out page-14.txt --open-image
+# Edit page-14.txt beside the opened image.
+kc review extraction SOURCE_ID --page 14 --text-file page-14.txt \
+  --expect-text-sha256 DRAFT_SHA256 --preview
+kc review extraction SOURCE_ID --page 14 --text-file page-14.txt \
+  --expect-text-sha256 DRAFT_SHA256
+```
+
+`--draft-out` writes the current page text byte-for-byte, so an unedited file
+previews as unchanged. It never replaces an existing file, because that file may
+hold unsubmitted edits. Its output prints the draft SHA-256 and copyable
+preview, submit, and accept-unchanged commands. JSON adds `result.draft` with
+`path`, `text_sha256`, and `commands`.
+
+`--preview` requires `--text` or `--text-file` and applies the same text
+validation as submission. It shows the page status and whether compilation can
+use it now, the extraction method and image that a submission keeps, and a
+unified diff from draft to correction. It also says whether the submission would
+create a new page identity because the draft is cited. It records nothing: the
+page keeps its status, text, and evidence revision, and unreviewed OCR stays
+excluded from compilation. JSON adds `result.correction_preview` with
+`page_id`, `page_number`, `text_status`, `extraction_method`,
+`draft_text_sha256`, `corrected_text_sha256`, `unchanged`, `diff`,
+`creates_new_page_identity`, `compile_eligible_now`,
+`text_status_after_submit` (always `reviewed`),
+`compile_eligible_after_submit`, and `submit_command` when a file was used.
+
+`--expect-text-sha256` is accepted with `--preview`, `--text`, `--text-file`,
+and `--accept`. If extraction or another correction changed the page after
+export, the command fails with exit 3 and `invalid_state`, without changing
+the page. Export the draft again and redo the comparison. The same response
+appears if an already submitted command is repeated, because the page's
+current hash is now the correction's. Submission keeps the page number,
+extraction method, OCR override, image, and image hash, and marks the text
+`reviewed`. The preview compares text only. It does not render mathematics or
+assess whether a correction matches the image.
+
 ## Corrections after citation and retained history
 
 Current pages are selected by `source_pages.is_current`. Migration 006 preserves

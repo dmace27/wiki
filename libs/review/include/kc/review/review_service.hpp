@@ -69,6 +69,30 @@ struct PageCorrectionResult {
   domain::Sha256 text_sha256;
 };
 
+/// Read-only comparison of reviewer text against a page's current draft.
+///
+/// It lets a reviewer check the exact change, beside the same verified image,
+/// before submitting. Building it records no review state. Submitting the text
+/// later with `draft_text_sha256` as the expected hash binds the correction to
+/// this draft, so a re-extraction or competing correction is not overwritten.
+struct PageCorrectionPreview {
+  /// The inspected draft: page identity, image, text, status, and method.
+  ExtractionReviewPage page;
+  domain::Sha256 draft_text_sha256;
+  domain::Sha256 corrected_text_sha256;
+  /// Line-oriented unified diff from draft to correction; empty if unchanged.
+  std::string diff;
+  /// True when the correction is byte-identical to the draft. Submitting it
+  /// then records the draft as reviewed unchanged, like acceptance.
+  bool unchanged{false};
+  /// True when proposal citations or captured context reference the draft.
+  /// Submission then creates a new current page and retains the draft row.
+  bool creates_new_page_identity{false};
+  /// Whether compilation can use the page before submission. After a
+  /// submission the page is `reviewed` and eligible.
+  bool compile_eligible_now{false};
+};
+
 /// Compact proposal metadata used by `kc proposal list`.
 struct ProposalSummary {
   domain::ProposalId proposal_id;
@@ -131,9 +155,21 @@ class ReviewService {
       const std::optional<domain::PageId>& expected_page_id = std::nullopt,
       const std::optional<std::string>& expected_text_sha256 = std::nullopt) const;
 
+  /// Compare reviewer text with the current draft without changing state.
+  /// Applies the same text validation as `correct_page_text`. When
+  /// `expected_text_sha256` is given, a draft that has since changed fails
+  /// with `invalid_state`, as the matching submission would.
+  [[nodiscard]] PageCorrectionPreview preview_page_correction(
+      const domain::SourceId& source_id, std::uint32_t page_number,
+      const std::string& corrected_text,
+      const std::optional<std::string>& expected_text_sha256 = std::nullopt) const;
+
   /// Record human acceptance of the inspected text without requiring a copy.
-  [[nodiscard]] PageCorrectionResult accept_page_text(const domain::SourceId& source_id,
-                                                     std::uint32_t page_number) const;
+  /// `expected_text_sha256` binds acceptance to a draft inspected earlier,
+  /// such as one exported for side-by-side comparison with the page image.
+  [[nodiscard]] PageCorrectionResult accept_page_text(
+      const domain::SourceId& source_id, std::uint32_t page_number,
+      const std::optional<std::string>& expected_text_sha256 = std::nullopt) const;
   /// Return an absolute, containment/hash-verified image for a selected page.
   [[nodiscard]] std::filesystem::path page_image(const domain::SourceId& source_id,
                                                std::uint32_t page_number) const;

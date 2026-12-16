@@ -10,6 +10,7 @@
 #include "kc/import/sha256.hpp"
 #include "kc/storage/database.hpp"
 #include "kc/storage/concept_identity.hpp"
+#include "kc/vault/rendering.hpp"
 
 #include <nlohmann/json.hpp>
 #include <sqlite3.h>
@@ -342,6 +343,38 @@ bool has_visible_text(const std::string_view text) {
   });
 }
 
+/// Shared by preview and submission so a previewed correction cannot be
+/// rejected later for a reason the preview did not report.
+void validate_correction_text(const std::string_view text) {
+  if (!domain::is_valid_source_text(text) || !has_visible_text(text)) {
+    throw ReviewError(ReviewErrorKind::invalid_input,
+                      "corrected page text must be visible UTF-8 without embedded NULs");
+  }
+}
+
+/// Reject malformed expectations up front. Otherwise a mistyped hash would be
+/// reported as a changed page, which sends the reviewer to the wrong fix.
+void validate_expected_hash(const std::optional<std::string>& expected) {
+  if (expected && (expected->size() != 64U ||
+                   !std::ranges::all_of(*expected, [](const char character) {
+                     return (character >= '0' && character <= '9') ||
+                            (character >= 'a' && character <= 'f');
+                   }))) {
+    throw ReviewError(ReviewErrorKind::invalid_input,
+                      "expected text SHA-256 must be 64 lowercase hexadecimal characters");
+  }
+}
+
+/// Count proposal citations and captured model context that freeze a page.
+std::int64_t page_reference_count(sqlite3* connection, const domain::PageId& page_id) {
+  Statement references(connection,
+      "SELECT (SELECT COUNT(*) FROM proposal_citations WHERE page_id = ?1) + "
+      "(SELECT COUNT(*) FROM proposal_evidence WHERE page_id = ?1)");
+  references.bind_text(1, page_id.value);
+  static_cast<void>(references.step());
+  return references.integer(0);
+}
+
 }  // namespace
 
 ReviewService::ReviewService(std::filesystem::path project_root)
@@ -432,10 +465,8 @@ PageCorrectionResult ReviewService::correct_page_text(
     throw ReviewError(ReviewErrorKind::invalid_input,
                       "page number must be at least 1");
   }
-  if (!domain::is_valid_source_text(corrected_text) || !has_visible_text(corrected_text)) {
-    throw ReviewError(ReviewErrorKind::invalid_input,
-                      "corrected page text must be visible UTF-8 without embedded NULs");
-  }
+  validate_correction_text(corrected_text);
+  validate_expected_hash(expected_text_sha256);
 
   static_cast<void>(read_config(project_root_));
   try {
@@ -473,13 +504,8 @@ PageCorrectionResult ReviewService::correct_page_text(
     // Historical offsets and text remain unchanged, even for rejected work.
     // Referenced pages get a new current identity; uncited pages can still be
     // corrected in place, with a monotonic revision to invalidate in-flight work.
-    Statement references(database.native_handle(),
-        "SELECT (SELECT COUNT(*) FROM proposal_citations WHERE page_id = ?1) + "
-        "(SELECT COUNT(*) FROM proposal_evidence WHERE page_id = ?1)");
-    references.bind_text(1, page_id.value);
-    static_cast<void>(references.step());
     auto corrected_page_id = page_id;
-    if (references.integer(0) != 0) {
+    if (page_reference_count(database.native_handle(), page_id) != 0) {
       corrected_page_id = domain::generate_page_id();
       Statement retire(database.native_handle(), "UPDATE source_pages SET is_current = 0 WHERE page_id = ?");
       retire.bind_text(1, page_id.value);
@@ -730,8 +756,65 @@ void ReviewService::reject_proposal(
   }
 }
 
-PageCorrectionResult ReviewService::accept_page_text(const domain::SourceId& source_id,
-                                                     const std::uint32_t page_number) const {
+PageCorrectionPreview ReviewService::preview_page_correction(
+    const domain::SourceId& source_id, const std::uint32_t page_number,
+    const std::string& corrected_text,
+    const std::optional<std::string>& expected_text_sha256) const {
+  if (page_number == 0U) {
+    throw ReviewError(ReviewErrorKind::invalid_input, "page number must be at least 1");
+  }
+  validate_correction_text(corrected_text);
+  validate_expected_hash(expected_text_sha256);
+
+  // review_extraction verifies the retained source, text hash, and image hash,
+  // so the preview pairs the diff with the same evidence a submission targets.
+  auto review = review_extraction(source_id);
+  const auto page = std::ranges::find_if(review.pages, [&](const auto& item) {
+    return item.page_number == page_number;
+  });
+  if (page == review.pages.end()) {
+    throw ReviewError(ReviewErrorKind::page_not_found,
+                      "source version has no extracted page " + std::to_string(page_number));
+  }
+  const auto draft_hash = source_import::sha256_text(page->text);
+  if (expected_text_sha256 && *expected_text_sha256 != draft_hash) {
+    throw ReviewError(ReviewErrorKind::invalid_state, "page changed during review; inspect it again");
+  }
+
+  std::int64_t references = 0;
+  try {
+    // Read-only: a preview must never reconcile, migrate, or lock for writing.
+    storage::Database database(checked_state_path(project_root_, config_),
+                               storage::OpenMode::read_only, false);
+    references = page_reference_count(database.native_handle(), page->page_id);
+  } catch (const storage::StorageError& error) {
+    throw ReviewError(ReviewErrorKind::state_error,
+                      "could not read extraction review state: " + std::string(error.what()));
+  }
+
+  const auto label = "page-" + std::to_string(page_number) + ".txt";
+  PageCorrectionPreview result{
+      .page = std::move(*page),
+      .draft_text_sha256 = draft_hash,
+      .corrected_text_sha256 = source_import::sha256_text(corrected_text),
+      .creates_new_page_identity = references != 0};
+  result.unchanged = result.page.text == corrected_text;
+  result.diff = vault::rendered_diff(result.page.text, corrected_text, label);
+  result.compile_eligible_now =
+      result.page.text_status != domain::TextStatus::failed && !result.page.text.empty() &&
+      !domain::needs_extraction_review(result.page.text_status, result.page.require_review);
+  // An unchanged submission of already reviewed text is a no-op, so it keeps
+  // the current identity even when the page is referenced.
+  if (result.unchanged && result.page.text_status == domain::TextStatus::reviewed) {
+    result.creates_new_page_identity = false;
+  }
+  return result;
+}
+
+PageCorrectionResult ReviewService::accept_page_text(
+    const domain::SourceId& source_id, const std::uint32_t page_number,
+    const std::optional<std::string>& expected_text_sha256) const {
+  validate_expected_hash(expected_text_sha256);
   // Accept only the current text actually inspected. The expected page ID/hash
   // passed to correction prevents a concurrent correction from being accepted.
   const auto review = review_extraction(source_id);
@@ -740,8 +823,13 @@ PageCorrectionResult ReviewService::accept_page_text(const domain::SourceId& sou
   if (page->text_status == domain::TextStatus::failed) {
     throw ReviewError(ReviewErrorKind::invalid_state, "failed extraction must be corrected before acceptance");
   }
-  return correct_page_text(source_id, page_number, page->text, page->page_id,
-                           source_import::sha256_text(page->text));
+  const auto inspected_hash = source_import::sha256_text(page->text);
+  // A draft exported earlier may differ from the current page if extraction
+  // ran again in between; never accept text the reviewer did not see.
+  if (expected_text_sha256 && *expected_text_sha256 != inspected_hash) {
+    throw ReviewError(ReviewErrorKind::invalid_state, "page changed during review; inspect it again");
+  }
+  return correct_page_text(source_id, page_number, page->text, page->page_id, inspected_hash);
 }
 
 void ReviewService::revoke_approval(const domain::ProposalId& proposal_id) const {

@@ -1,7 +1,9 @@
 # Review library
 
 The terminal review service inspects current extraction pages, verifies their
-images/text, accepts OCR text unchanged, and records corrections. Referenced
+images/text, previews a correction's diff without recording it, accepts OCR
+text unchanged, and records corrections, optionally bound to an inspected
+draft's text hash. Referenced
 pages are immutable; corrections create current successors with retained
 predecessor identities. Default-viewer opening uses verified absolute argv
 with an injectable runner.
@@ -15,6 +17,8 @@ Rejected/superseded history does not block future extraction correction.
 kc review extraction SOURCE_ID --page 3 --open-image
 kc review extraction SOURCE_ID --page 3 --accept
 kc review extraction SOURCE_ID --page 3 --text-file corrected-page.txt
+kc review extraction SOURCE_ID --page 3 --draft-out page-3.txt
+kc review extraction SOURCE_ID --page 3 --text-file page-3.txt --expect-text-sha256 DRAFT_SHA256 --preview
 kc proposal show PROPOSAL_ID
 kc proposal approve PROPOSAL_ID --preview PREVIEW_SHA256
 kc proposal revoke PROPOSAL_ID

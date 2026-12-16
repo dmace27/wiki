@@ -40,8 +40,9 @@ The chosen provider is the only OCR engine tried.
 ```sh
 kc init
 kc extract SOURCE_ID --ocr-page 2 --ocr-page 6 --ocr-page 14 --ocr-page 16
-kc review extraction SOURCE_ID --page 14 --open-image
-kc review extraction SOURCE_ID --page 14 --text-file corrected-14.txt
+kc review extraction SOURCE_ID --page 14 --draft-out page-14.txt --open-image
+kc review extraction SOURCE_ID --page 14 --text-file page-14.txt --expect-text-sha256 DRAFT_SHA256 --preview
+kc review extraction SOURCE_ID --page 14 --text-file page-14.txt --expect-text-sha256 DRAFT_SHA256
 ```
 
 Use `--ocr-all` for a fully handwritten PDF. Use `--force` when applying the
@@ -53,8 +54,10 @@ Pages outside the selection follow the native-first policy. Pair selected
 OCR with `--require-review` when embedded text across the PDF is suspect, or
 use `--review-page N` to hold individual pages' existing text for review.
 
-Compare each OCR draft against the page image. Use `--accept` only for a draft
-you have checked, or submit corrected UTF-8 text. A failed page can be
+Compare each OCR draft against the page image. `--draft-out` exports the
+draft and prints the draft hash with the preview and submit commands. Use
+`--preview` to check the diff before submitting. Use `--accept` only for a
+draft you have checked, or submit corrected UTF-8 text. A failed page can be
 transcribed with `--text-file`. See the [four-page benchmark](../../docs/PROBABILITY_WORKFLOW_ERROR_REPORT.md#2-tesseract-lost-prose-and-formulas-on-handwriting)
 for the remaining math and layout errors.
 

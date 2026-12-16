@@ -305,3 +305,100 @@ TEST_CASE("cited OCR corrections preserve rejected and superseded evidence while
   CHECK_THROWS_AS(reviewer.correct_page_text(fixture.imported.source.source_id,1,"Unexpected stale acceptance",fixture.page.page_id),kc::review::ReviewError);
   CHECK(database.scalar_integer("SELECT COUNT(*) FROM articles") == 0);
 }
+
+TEST_CASE("correction preview shows the change without granting review, and submission keeps OCR provenance", "[review-preview]") {
+  kc::test::TemporaryDirectory temporary;
+  const auto root = temporary.path() / "project";
+  const auto initialized = kc::storage::initialize_project(init_options(root));
+  kc::storage::Database database(initialized.state_path);
+  const auto fixture = seed_review_fixture(root, database);
+  const auto& source_id = fixture.imported.source.source_id;
+  // Model a forced-OCR draft. The fixture's proposal cites the page, so the
+  // submission must also retain the draft as historical evidence.
+  database.execute("UPDATE source_pages SET text_status='ocr_unreviewed', extraction_method='ocr', force_ocr=1");
+  const auto draft_hash = kc::source_import::sha256_text(fixture.page.text);
+  const std::string corrected = "A Markov chain has the Markov property, P(X|Y).\n";
+
+  kc::review::ReviewService reviewer(root);
+  const auto preview = reviewer.preview_page_correction(source_id, 1, corrected, draft_hash);
+  CHECK(preview.page.page_id == fixture.page.page_id);
+  CHECK(preview.page.image_path == fixture.page.image_path);
+  CHECK(preview.page.extraction_method == kc::domain::ExtractionMethod::ocr);
+  CHECK(preview.draft_text_sha256 == draft_hash);
+  CHECK(preview.corrected_text_sha256 == kc::source_import::sha256_text(corrected));
+  CHECK_FALSE(preview.unchanged);
+  CHECK(preview.creates_new_page_identity);
+  CHECK_FALSE(preview.compile_eligible_now);
+  CHECK(preview.diff.find("-" + fixture.page.text) != std::string::npos);
+  CHECK(preview.diff.find("+" + corrected) != std::string::npos);
+
+  // Previewing is read-only: unreviewed OCR stays excluded from compilation.
+  CHECK(database.scalar_text("SELECT text_status FROM source_pages") == "ocr_unreviewed");
+  CHECK(database.scalar_integer("SELECT evidence_revision FROM source_pages") == 0);
+  CHECK(database.scalar_integer("SELECT COUNT(*) FROM source_pages") == 1);
+  const auto still_draft = reviewer.review_extraction(source_id).pages.front();
+  CHECK(kc::domain::needs_extraction_review(still_draft.text_status, still_draft.require_review));
+
+  // Unchanged text is reported as such, and the same validation as submission
+  // applies, including malformed hash expectations.
+  CHECK(reviewer.preview_page_correction(source_id, 1, fixture.page.text).unchanged);
+  CHECK(reviewer.preview_page_correction(source_id, 1, fixture.page.text).diff.empty());
+  CHECK_THROWS_AS(reviewer.preview_page_correction(source_id, 1, " \n"), kc::review::ReviewError);
+  CHECK_THROWS_AS(reviewer.preview_page_correction(source_id, 2, corrected), kc::review::ReviewError);
+  CHECK_THROWS_AS(reviewer.preview_page_correction(source_id, 1, corrected, std::string("ABC")),
+                  kc::review::ReviewError);
+
+  const auto submitted = reviewer.correct_page_text(source_id, 1, corrected, std::nullopt, draft_hash);
+  CHECK(submitted.previous_page_id == fixture.page.page_id);
+  CHECK(submitted.text_sha256 == preview.corrected_text_sha256);
+  const auto after = reviewer.review_extraction(source_id).pages.front();
+  CHECK(after.page_id == submitted.page_id);
+  CHECK(after.text == corrected);
+  CHECK(after.text_status == kc::domain::TextStatus::reviewed);
+  CHECK(after.extraction_method == kc::domain::ExtractionMethod::ocr);
+  CHECK(after.page_number == 1U);
+  CHECK(after.image_path == fixture.page.image_path);
+  CHECK(after.image_sha256 == preview.page.image_sha256);
+  CHECK(database.scalar_integer("SELECT force_ocr FROM source_pages WHERE is_current=1") == 1);
+  CHECK(database.scalar_text("SELECT text FROM source_pages WHERE is_current=0") == fixture.page.text);
+  CHECK(database.scalar_integer("SELECT COUNT(*) FROM articles") == 0);
+}
+
+TEST_CASE("an exported draft hash rejects preview, correction, and acceptance after the draft changes", "[review-preview]") {
+  kc::test::TemporaryDirectory temporary;
+  const auto root = temporary.path() / "project";
+  const auto initialized = kc::storage::initialize_project(init_options(root));
+  kc::storage::Database database(initialized.state_path);
+  const auto fixture = seed_review_fixture(root, database);
+  database.execute("DELETE FROM proposal_citations; DELETE FROM proposals; "
+                   "UPDATE source_pages SET text_status='ocr_unreviewed', extraction_method='ocr'");
+  const auto& source_id = fixture.imported.source.source_id;
+  const auto exported_hash = kc::source_import::sha256_text(fixture.page.text);
+
+  // Simulate a re-extraction that replaced the draft after it was exported.
+  const std::string newer = "Newer OCR draft.\n";
+  database.execute("UPDATE source_pages SET text = " + sql_string(newer) + ", text_sha256 = " +
+                   sql_string(kc::source_import::sha256_text(newer)) +
+                   ", evidence_revision = evidence_revision + 1");
+
+  kc::review::ReviewService reviewer(root);
+  const auto expect_stale = [&](const auto& action) {
+    try {
+      action();
+      FAIL("stale draft was not rejected");
+    } catch (const kc::review::ReviewError& error) {
+      CHECK(error.kind() == kc::review::ReviewErrorKind::invalid_state);
+    }
+  };
+  expect_stale([&] { static_cast<void>(reviewer.preview_page_correction(source_id, 1, "Fixed.\n", exported_hash)); });
+  expect_stale([&] { static_cast<void>(reviewer.correct_page_text(source_id, 1, "Fixed.\n", std::nullopt, exported_hash)); });
+  expect_stale([&] { static_cast<void>(reviewer.accept_page_text(source_id, 1, exported_hash)); });
+  CHECK(database.scalar_text("SELECT text FROM source_pages") == newer);
+  CHECK(database.scalar_text("SELECT text_status FROM source_pages") == "ocr_unreviewed");
+
+  // The current draft's hash still works for acceptance.
+  const auto accepted = reviewer.accept_page_text(source_id, 1, kc::source_import::sha256_text(newer));
+  CHECK(accepted.text_sha256 == kc::source_import::sha256_text(newer));
+  CHECK(database.scalar_text("SELECT text_status FROM source_pages") == "reviewed");
+  CHECK(database.scalar_text("SELECT extraction_method FROM source_pages") == "ocr");
+}

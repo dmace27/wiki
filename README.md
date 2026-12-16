@@ -166,6 +166,12 @@ the page `reviewed`:
   --text-file corrected-page.txt
 ```
 
+To correct an OCR draft against its page, export the draft to a new file, edit
+it beside the opened image, and preview the diff before submitting. The export
+prints the preview and submit commands with the draft's text hash, so the
+submission is refused if extraction replaced the draft in the meantime. See
+[the correction loop](docs/REVIEW_EXPERIENCE.md#correct-an-ocr-draft-against-its-page).
+
 Use `--page N --open-image` to launch the verified page image beside terminal
 text, or `--page N --accept` to mark inspected OCR text reviewed without copying
 it. Corrections to cited pages create new current identities while retaining

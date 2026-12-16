@@ -69,6 +69,89 @@ if(NOT correction_output MATCHES "Corrected Markov chain notes" OR
   message(FATAL_ERROR "correction was not returned as reviewed: ${correction_output}")
 endif()
 
+# Export → edit → preview → submit. The preview must not change review state,
+# and a submission bound to a stale draft hash must be refused.
+set(draft_file "${KC_TEST_ROOT}/work/page-1-draft.txt")
+execute_process(
+  COMMAND "${KC_EXE}" --project "${KC_TEST_ROOT}" --json review extraction
+          "${source_id}" --page 1 --draft-out "${draft_file}"
+  RESULT_VARIABLE draft_status
+  OUTPUT_VARIABLE draft_output
+  ERROR_VARIABLE draft_error
+)
+if(NOT draft_status EQUAL 0 OR
+   NOT draft_output MATCHES "\"text_sha256\":\"([0-9a-f]+)\"")
+  message(FATAL_ERROR "draft export failed (${draft_status}): ${draft_error} ${draft_output}")
+endif()
+set(draft_sha256 "${CMAKE_MATCH_1}")
+file(READ "${draft_file}" exported_draft)
+if(NOT exported_draft STREQUAL "Corrected Markov chain notes.")
+  message(FATAL_ERROR "draft export did not write exact page text: '${exported_draft}'")
+endif()
+
+execute_process(
+  COMMAND "${KC_EXE}" --project "${KC_TEST_ROOT}" --json review extraction
+          "${source_id}" --page 1 --draft-out "${draft_file}"
+  RESULT_VARIABLE overwrite_status
+  OUTPUT_VARIABLE overwrite_output
+)
+if(NOT overwrite_status EQUAL 2 OR NOT overwrite_output MATCHES "already exists")
+  message(FATAL_ERROR "draft export overwrote an existing file: ${overwrite_output}")
+endif()
+
+execute_process(
+  COMMAND "${KC_EXE}" --project "${KC_TEST_ROOT}" --json review extraction
+          "${source_id}" --page 1 --preview
+  RESULT_VARIABLE bare_preview_status
+  OUTPUT_VARIABLE bare_preview_output
+)
+if(NOT bare_preview_status EQUAL 2)
+  message(FATAL_ERROR "--preview without text was accepted: ${bare_preview_output}")
+endif()
+
+file(WRITE "${draft_file}" "Corrected Markov chain notes, P(X|Y).\n")
+execute_process(
+  COMMAND "${KC_EXE}" --project "${KC_TEST_ROOT}" --json review extraction
+          "${source_id}" --page 1 --text-file "${draft_file}"
+          --expect-text-sha256 "${draft_sha256}" --preview
+  RESULT_VARIABLE preview_status
+  OUTPUT_VARIABLE preview_output
+  ERROR_VARIABLE preview_error
+)
+if(NOT preview_status EQUAL 0 OR
+   NOT preview_output MATCHES "\"correction_preview\":\\{" OR
+   NOT preview_output MATCHES "\\+Corrected Markov chain notes, P\\(X\\|Y\\)" OR
+   NOT preview_output MATCHES "\"corrected\":null" OR
+   NOT preview_output MATCHES "\"text\":\"Corrected Markov chain notes.\"")
+  message(FATAL_ERROR "preview did not show a diff without submitting (${preview_status}): ${preview_error} ${preview_output}")
+endif()
+
+execute_process(
+  COMMAND "${KC_EXE}" --project "${KC_TEST_ROOT}" --json review extraction
+          "${source_id}" --page 1 --text-file "${draft_file}"
+          --expect-text-sha256 "0000000000000000000000000000000000000000000000000000000000000000"
+  RESULT_VARIABLE stale_status
+  OUTPUT_VARIABLE stale_output
+)
+if(NOT stale_status EQUAL 3 OR NOT stale_output MATCHES "page changed during review")
+  message(FATAL_ERROR "stale draft hash was not refused: ${stale_output}")
+endif()
+
+execute_process(
+  COMMAND "${KC_EXE}" --project "${KC_TEST_ROOT}" --json review extraction
+          "${source_id}" --page 1 --text-file "${draft_file}"
+          --expect-text-sha256 "${draft_sha256}"
+  RESULT_VARIABLE submit_status
+  OUTPUT_VARIABLE submit_output
+  ERROR_VARIABLE submit_error
+)
+if(NOT submit_status EQUAL 0 OR
+   NOT submit_output MATCHES "P\\(X\\|Y\\)" OR
+   NOT submit_output MATCHES "\"text_status\":\"reviewed\"" OR
+   NOT submit_output MATCHES "\"corrected\":\\{")
+  message(FATAL_ERROR "bound correction failed (${submit_status}): ${submit_error} ${submit_output}")
+endif()
+
 set(missing_proposal "prp_01J00000000000000000000000")
 execute_process(
   COMMAND "${KC_EXE}" --project "${KC_TEST_ROOT}" --json proposal show
