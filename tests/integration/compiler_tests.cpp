@@ -507,6 +507,53 @@ TEST_CASE("canonical concept requests preserve identity through compile apply an
   CHECK(results.front().vault_path == original_path);
 }
 
+TEST_CASE("article updates use the application's article ID, not the model's") {
+  // Real local models omit article_id or invent one; neither may block an
+  // update or redirect it to a different article.
+  const auto model_article_id = GENERATE(
+      nlohmann::json(), nlohmann::json("art_01J00000000000000000000000"),
+      nlohmann::json("not-an-id"));
+  CAPTURE(model_article_id);
+  kc::test::TemporaryDirectory temporary;
+  const auto project_root = temporary.path() / "project";
+  const auto initialized = kc::storage::initialize_project(init_options(project_root));
+  static_cast<void>(import_and_extract(project_root, temporary.path() / "notes.md",
+                                       "A Markov chain has the Markov property.\n"));
+  kc::storage::Database database(initialized.state_path);
+  auto state = std::make_shared<ModelState>();
+  state->response = create_proposal().dump();
+  kc::compiler::Compiler compiler(project_root, std::make_unique<StaticLanguageModel>(state));
+  const auto first = compiler.compile({.concept_title = "Markov Chains"});
+  kc::vault::VaultWriter writer(project_root);
+  kc::test::approve_preview(writer, first.proposal_id);
+  const auto created = writer.apply(first.proposal_id);
+
+  auto update = create_proposal();
+  update["operation"] = "update_article";
+  update["sections"][0]["blocks"][0]["text"] = "A newly learned Markov fact.";
+  if (!model_article_id.is_null()) {
+    update["article"]["article_id"] = model_article_id;
+  }
+
+  // Binding the ID must not hide a response written about another concept.
+  auto wrong_concept = update;
+  wrong_concept["article"]["title"] = "Photosynthesis";
+  state->response = wrong_concept.dump();
+  CHECK_THROWS_AS(compiler.compile({.concept_title = "Markov Chains"}),
+                  kc::compiler::CompilerError);
+  CHECK(database.scalar_integer("SELECT COUNT(*) FROM proposals") == 1);
+
+  state->response = update.dump();
+  const auto second = compiler.compile({.concept_title = "Markov Chains"});
+  CHECK(second.operation == kc::domain::ProposalOperation::update_article);
+  CHECK(second.article_id == created.article_id);
+  kc::test::approve_preview(writer, second.proposal_id);
+  const auto updated = writer.apply(second.proposal_id);
+  CHECK(updated.article_id == created.article_id);
+  CHECK(updated.vault_path == created.vault_path);
+  CHECK(database.scalar_integer("SELECT COUNT(*) FROM articles") == 1);
+}
+
 TEST_CASE("pending creates share canonical Unicode identity without superseding other concepts") {
   kc::test::TemporaryDirectory temporary;
   const auto project_root = temporary.path() / "project";

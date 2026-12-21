@@ -17,7 +17,8 @@ write callback. Provider implementations therefore cannot write vault files.
 2. builds the versioned `concept-v3` prompt for the requested concept;
 3. hashes the complete canonical request without persisting prompt/evidence;
 4. invokes the provider;
-5. resolves request-local excerpt IDs, then parses the `ArticleProposal` contract;
+5. sets the requested `article_id` on updates, resolves request-local excerpt
+   IDs, then parses the `ArticleProposal` contract;
 6. validates every citation against the exact supplied page text; and
 7. writes one terminal `model_runs` audit row.
 

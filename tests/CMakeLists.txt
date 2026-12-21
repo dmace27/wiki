@@ -138,3 +138,15 @@ add_test(
       -DKC_TEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/cli-search-project
       -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/kc_search_test.cmake
 )
+
+# Check the repository's guard against committing personal notes and exports.
+find_package(Git REQUIRED)
+add_test(
+  NAME private_files_guard
+  COMMAND
+    ${CMAKE_COMMAND}
+      -DGIT_EXE=${GIT_EXECUTABLE}
+      -DREPO_ROOT=${PROJECT_SOURCE_DIR}
+      -DKC_TEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/private-files-guard
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/private_files_guard_test.cmake
+)

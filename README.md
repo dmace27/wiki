@@ -106,6 +106,28 @@ CMake version for a warning-free build.
 See [the dated clean-build evidence](docs/DEVELOPMENT_BASELINE.md) for dependency
 versions, test results, and the release smoke check.
 
+### Keep personal files out of Git
+
+Enable the commit guard once per clone:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+Put notes, ebooks, and exports in `private/`, which Git ignores, or outside
+this repository. A project can live there too: run
+`kc --project private/notes init`. Markdown and text files are protected only
+in `private/` or inside a kc project, because elsewhere they look like
+ordinary documentation.
+
+`.gitignore` also covers PDF, EPUB, and Goodnotes files, imported sources, and
+exported page drafts anywhere in the repository. The [pre-commit hook](.githooks/pre-commit)
+blocks these files even when they are force-added or already tracked, and
+blocks everything inside a nested kc project, whatever its vault is called. To
+publish a document on purpose, add a `!/path/to/file` exception to `.gitignore`.
+
+### Use a project
+
 Initialize a project without starting Ollama or Tesseract:
 
 ```bash

@@ -217,6 +217,20 @@ std::string redacted_invalid_response(
       .dump();
 }
 
+/// Set the update target chosen by the application. Models omit or invent this
+/// opaque ID, and it says nothing about the generated content. Title, slug, and
+/// operation stay model-supplied so validation still catches concept drift.
+void bind_article_id(nlohmann::json& document,
+                     const ProposalGenerationRequest& request) {
+  // Creates have no ID to bind; the parser still rejects one the model adds.
+  // It also reports a missing or malformed article object.
+  if (!request.article_id || !document.is_object() ||
+      !document.contains("article") || !document.at("article").is_object()) {
+    return;
+  }
+  document["article"]["article_id"] = request.article_id->value;
+}
+
 }  // namespace
 
 ModelRunner::ModelRunner(std::filesystem::path project_root)
@@ -306,6 +320,8 @@ ModelRunResult ModelRunner::generate_concept(
         .issues = issues};
   }
 
+  // Bind before parsing because the schema requires article_id on updates.
+  bind_article_id(response_document, request);
   auto resolution = detail::resolve_evidence_ids(response_document, catalog);
   auto parsed = resolution ? domain::parse_article_proposal(response_document)
                            : domain::ParseResult<domain::ArticleProposal>{.issues = std::move(resolution.issues)};

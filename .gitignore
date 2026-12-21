@@ -5,8 +5,21 @@
 .DS_Store
 
 # Runtime project data (the repository itself is not a kc project).
-/kc.json
-/sources/
 /vault/
-/.knowledge-compiler/
+kc.json
+sources/
+.knowledge-compiler/
 
+# Personal material must never reach this public repository.
+# .githooks/pre-commit also enforces these rules on tracked and force-added files.
+# Keep notes, ebooks, exports, and kc projects here; Markdown and text notes
+# can't be recognized by extension, so this folder is their only ignore rule.
+/private/
+*.[pP][dD][fF]
+*.[eE][pP][uU][bB]
+*.[gG][oO][oO][dD][nN][oO][tT][eE][sS]
+# Page text exported by `kc review extraction --draft-out`.
+page-*.txt
+corrected-page*.txt
+# The one public document: the pinned formula benchmark source.
+!/docs/formula_benchmarking/handwritten.pdf

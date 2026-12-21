@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Stop personal notes, ebooks, and kc output from entering this public repository.
+# Enable once per clone: git config core.hooksPath .githooks
+set -euo pipefail
+
+# Succeed when a path lies inside a kc project nested in this repository. The
+# vault can have any name, so .gitignore alone cannot recognize its articles.
+in_nested_project() {
+  local directory=$1
+  while [[ $directory == */* ]]; do
+    directory=${directory%/*}
+    [[ -d $directory/.knowledge-compiler ]] && return 0
+  done
+  return 1
+}
+
+staged=$(mktemp)
+trap 'rm -f "$staged"' EXIT
+# Deletions are left out so private files can always be removed. Without rename
+# detection, a private file moved to a new path is still checked as an addition.
+git diff --cached --name-only --no-renames --diff-filter=d -z >"$staged"
+
+blocked=()
+while IFS= read -r -d '' path; do
+  # --no-index applies .gitignore even to tracked or force-added files, which
+  # Git otherwise exempts. Personal global ignore rules are not this hook's concern.
+  if git -c core.excludesFile=/dev/null check-ignore --quiet --no-index -- "$path" ||
+    in_nested_project "$path"; then
+    blocked+=("$path")
+  fi
+done <"$staged"
+
+if ((${#blocked[@]})); then
+  {
+    echo "Commit blocked: these files are private or generated:"
+    printf '  %s\n' "${blocked[@]}"
+    echo "Unstage them with: git restore --staged -- <file>"
+    echo "To publish one on purpose, add an exception to .gitignore."
+  } >&2
+  exit 1
+fi

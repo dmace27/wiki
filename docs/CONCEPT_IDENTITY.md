@@ -31,7 +31,8 @@ folding does not impose Turkish locale-specific rules.
 An applied article retains its **article ID, exact stored display title, slug,
 and recorded filename/path**. Compile resolves this identity before selecting
 evidence or calling the model, supplies its exact title and slug in the prompt,
-and requires the response to retain them. A historical Unicode hash slug is
+and requires the response to retain them. The application sets the article ID
+on update responses itself, replacing any ID the model returns. A historical Unicode hash slug is
 not regenerated during an update. Pending create proposals reuse the first
 pending display spelling; a newer proposal supersedes only the same identity,
 including approved-but-unused work. Other concepts remain pending.

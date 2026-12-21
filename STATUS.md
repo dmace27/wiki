@@ -12,11 +12,11 @@ The core pipeline works. Import, extract, review, compile, approve, apply, and
 search all ran end to end on real notes with the real local model. The
 deterministic suites passed in both the development and sanitizer builds.
 
-You can't yet use it on your notes day to day. Three things block that:
+You can't yet use it on your notes day to day. Two things still block that
+(item 1 was fixed after this report was first written):
 
-1. **You can't update an article that already exists.** Every update compile
-   fails because Gemma omits `article_id`. This breaks the main promise of
-   adding knowledge over time.
+1. **Fixed: updating an article that already exists.** Every update compile
+   used to fail because Gemma omits `article_id`.
 2. **Goodnotes handwriting costs too much manual work.** With default
    settings, garbled handwriting is trusted as text. With the safe settings,
    every page must be corrected by hand before it can be compiled.
@@ -57,15 +57,12 @@ measured with nothing else running. Rerun one at a time for clean numbers, as
 
 ### P0: needed before you use it on your own notes
 
-**1. Fix article updates.** In `libs/models/src/model_runner.cpp`, the model's
-JSON is parsed as-is. The schema then requires `article.article_id` for
-`update_article`, a value that Gemma never copies back. Have the application
-inject `article_id`, and also `operation`, `title`, and `slug`, into the
-response before `parse_article_proposal`. This follows the pattern already
-used for evidence IDs in `resolve_evidence_ids`. The test in
-`tests/integration/compiler_tests.cpp:484` puts `article_id` into the fake
-model's response, so it can't catch this bug. Add a test in which the fake
-model returns an update without `article_id`.
+**1. Fix article updates. Done.** `ModelRunner` now sets the requested
+`article_id` on update responses before parsing them, replacing whatever the
+model returned. A mismatched `operation`, `title`, or `slug` is still rejected
+because it can mean the model wrote about another concept. Regression tests
+cover a missing, wrong, and malformed ID, and a create followed by an update
+passed with `gemma3:12b`.
 
 **2. Make handwriting the safe default.** Today, safe extraction depends on
 remembering `--ocr-all --require-review` and editing `kc.json` to select
@@ -172,8 +169,8 @@ $KC apply PRP_ID
 ```
 
 Point Obsidian at `~/kc-notes/vault`. Typed Markdown and `.txt` notes need no
-review and work best right now. **Don't compile the same concept twice until
-P0 #1 is fixed.**
+review and work best right now. Compiling the same concept again proposes an
+update to its existing article.
 
 ## Housekeeping
 
