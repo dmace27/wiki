@@ -239,7 +239,7 @@ std::optional<ImportResult> find_version_by_hash(
       connection,
       "SELECT s.source_id, s.display_name, s.source_kind, s.created_at, "
       "s.archived_at, v.source_version_id, v.sha256, v.original_filename, "
-      "v.stored_path, v.media_type, v.byte_size, v.imported_at "
+      "v.stored_path, v.media_type, v.byte_size, v.imported_at, s.handwritten "
       "FROM source_versions v JOIN sources s ON s.source_id = v.source_id "
       "WHERE v.sha256 = ? AND (? IS NULL OR s.source_id = ?) "
       "ORDER BY v.rowid DESC LIMIT 1");
@@ -260,6 +260,7 @@ std::optional<ImportResult> find_version_by_hash(
   if (sqlite3_column_type(statement.get(), 4) != SQLITE_NULL) {
     source.archived_at = statement.text(4);
   }
+  source.handwritten = statement.integer(12) != 0;
   domain::SourceVersion version{
       .source_version_id = {statement.text(5)},
       .source_id = source.source_id,
@@ -278,7 +279,7 @@ std::optional<domain::Source> find_source(sqlite3* connection,
                                          const domain::SourceId& source_id) {
   Statement statement(
       connection,
-      "SELECT source_id, display_name, source_kind, created_at, archived_at "
+      "SELECT source_id, display_name, source_kind, created_at, archived_at, handwritten "
       "FROM sources WHERE source_id = ?");
   statement.bind_text(1, source_id.value);
   if (statement.step() != SQLITE_ROW) {
@@ -292,21 +293,38 @@ std::optional<domain::Source> find_source(sqlite3* connection,
   if (sqlite3_column_type(statement.get(), 4) != SQLITE_NULL) {
     source.archived_at = statement.text(4);
   }
+  source.handwritten = statement.integer(5) != 0;
   return source;
 }
 
 void insert_source(sqlite3* connection, const domain::Source& source) {
   Statement statement(
       connection,
-      "INSERT INTO sources(source_id, display_name, source_kind, created_at) "
-      "VALUES (?, ?, ?, ?)");
+      "INSERT INTO sources(source_id, display_name, source_kind, created_at, handwritten) "
+      "VALUES (?, ?, ?, ?, ?)");
   statement.bind_text(1, source.source_id.value);
   statement.bind_text(2, source.display_name);
   statement.bind_text(3, domain::to_string(source.source_kind));
   statement.bind_text(4, source.created_at);
+  statement.bind_integer(5, source.handwritten ? 1 : 0);
   if (statement.step() != SQLITE_DONE) {
     throw ImportError(ImportErrorKind::state_error, "failed to insert source");
   }
+}
+
+/// Mark an existing source as handwriting inside the caller's transaction.
+void mark_handwritten(sqlite3* connection, const domain::SourceId& source_id) {
+  Statement mark(connection, "UPDATE sources SET handwritten = 1 WHERE source_id = ?");
+  mark.bind_text(1, source_id.value);
+  static_cast<void>(mark.step());
+  // Pages extracted before the flag may hold garbled embedded text. Hold them
+  // for review now, so they cannot be compiled before the next extraction.
+  Statement hold(connection,
+                 "UPDATE source_pages SET require_review = 1 WHERE is_current = 1 "
+                 "AND source_version_id IN "
+                 "(SELECT source_version_id FROM source_versions WHERE source_id = ?)");
+  hold.bind_text(1, source_id.value);
+  static_cast<void>(hold.step());
 }
 
 void insert_version(sqlite3* connection, const domain::SourceVersion& version) {
@@ -345,9 +363,9 @@ SourceImporter::SourceImporter(std::filesystem::path project_root)
   }
   storage::Database database(state_path);
   if (database.scalar_integer(
-          "SELECT COUNT(*) FROM schema_migrations WHERE version = 3") != 1) {
+          "SELECT COUNT(*) FROM schema_migrations WHERE version = 10") != 1) {
     throw ImportError(ImportErrorKind::invalid_project,
-                      "source identity migration is required; run 'kc init' first");
+                      "project state needs a newer schema; run 'kc init' first");
   }
 }
 
@@ -356,6 +374,10 @@ ImportResult SourceImporter::import_file(const std::filesystem::path& input_path
   // Revalidate even when callers reuse an importer after editing directories.
   static_cast<void>(read_config(project_root_));
   const auto format = source_format(input_path);
+  if (options.handwritten && format.kind != domain::SourceKind::pdf) {
+    throw ImportError(ImportErrorKind::invalid_input,
+                      "--handwritten requires a PDF source: " + input_path.string());
+  }
   std::error_code filesystem_error;
   if (!std::filesystem::is_regular_file(input_path, filesystem_error)) {
     throw ImportError(ImportErrorKind::unavailable_input,
@@ -427,6 +449,12 @@ ImportResult SourceImporter::import_file(const std::filesystem::path& input_path
         throw ImportError(ImportErrorKind::invalid_input,
                           "revision must use the existing source kind");
       }
+      // Mark before the unchanged-bytes return below, so a source imported
+      // without the flag can still be switched by importing the same file.
+      if (options.handwritten && !source->handwritten) {
+        mark_handwritten(connection, source->source_id);
+        source->handwritten = true;
+      }
     }
 
     // Identity and physical byte reuse are independent. Never return another
@@ -475,7 +503,8 @@ ImportResult SourceImporter::import_file(const std::filesystem::path& input_path
           .source_id = domain::generate_source_id(),
           .display_name = filename,
           .source_kind = format.kind,
-          .created_at = utc_now()};
+          .created_at = utc_now(),
+          .handwritten = options.handwritten};
       insert_source(connection, *source);
     }
 
@@ -536,12 +565,12 @@ ImportResult SourceImporter::import_file(const std::filesystem::path& input_path
 }
 
 std::vector<ImportFileResult> SourceImporter::import_files(
-    const std::vector<std::filesystem::path>& input_paths) {
+    const std::vector<std::filesystem::path>& input_paths, const bool handwritten) {
   std::vector<ImportFileResult> results;
   results.reserve(input_paths.size());
   for (const auto& input : input_paths) {
     try {
-      results.push_back({input, import_file(input), std::nullopt});
+      results.push_back({input, import_file(input, {.handwritten = handwritten}), std::nullopt});
     } catch (const ImportError& error) {
       results.push_back({input, std::nullopt, ImportFailure{error.kind(), error.what()}});
     } catch (const std::exception& error) {

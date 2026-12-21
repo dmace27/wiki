@@ -240,4 +240,13 @@ std::unique_ptr<OcrProvider> make_local_ocr_provider(
   throw AdapterError("unsupported local OCR provider: " + std::string(provider));
 }
 
+std::unique_ptr<OcrProvider> make_handwriting_ocr_provider(
+    [[maybe_unused]] const std::string& language) {
+#if defined(KC_HAS_APPLE_VISION)
+  return make_apple_vision_ocr_provider(language);
+#else
+  return nullptr;
+#endif
+}
+
 }  // namespace kc::extraction

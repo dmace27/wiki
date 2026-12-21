@@ -112,6 +112,7 @@ nlohmann::json import_results_json(
         {"display_name", result.source.display_name},
         {"original_filename", result.version.original_filename},
         {"source_kind", kc::domain::to_string(result.source.source_kind)},
+        {"handwritten", result.source.handwritten},
         {"sha256", result.version.sha256},
         {"stored_path", result.version.stored_path.generic_string()},
         {"media_type", result.version.media_type},
@@ -641,6 +642,59 @@ nlohmann::json correction_preview_json(const kc::review::PageCorrectionPreview& 
           {"compile_eligible_after_submit", true}};
 }
 
+/// List the files written by a batch export and how to submit them.
+nlohmann::json batch_export_json(const kc::review::BatchExportResult& exported,
+                                 const std::string& submit_command) {
+  auto pages = nlohmann::json::array();
+  for (const auto& page : exported.pages) {
+    pages.push_back({{"page_number", page.page_number},
+                     {"text_path", kc::domain::path_to_utf8(page.text_path)},
+                     {"image_path", page.image_path
+                                        ? nlohmann::json(kc::domain::path_to_utf8(*page.image_path))
+                                        : nlohmann::json(nullptr)}});
+  }
+  const auto empty = pages.empty();
+  return {{"ok", true},
+          {"command", "review extraction"},
+          {"result",
+           {{"source_id", exported.source_id.value},
+            {"source_version_id", exported.source_version_id.value},
+            {"directory", empty ? nlohmann::json(nullptr)
+                                : nlohmann::json(kc::domain::path_to_utf8(exported.directory))},
+            {"submit_command", empty ? nlohmann::json(nullptr) : nlohmann::json(submit_command)},
+            {"pages", std::move(pages)}}}};
+}
+
+/// Report every page's outcome, including successes committed beside failures.
+nlohmann::json batch_submit_json(const kc::domain::SourceId& source_id,
+                                 const std::vector<kc::review::BatchPageResult>& results) {
+  auto pages = nlohmann::json::array();
+  bool failed = false;
+  for (const auto& page : results) {
+    nlohmann::json item{{"page_number", page.page_number},
+                        {"outcome", kc::review::to_string(page.outcome)}};
+    if (page.correction) {
+      item["page_id"] = page.correction->page_id.value;
+      item["text_sha256"] = page.correction->text_sha256;
+    }
+    if (page.failure) {
+      failed = true;
+      item["error"] = {{"code", review_error_code(page.failure->kind)},
+                       {"message", page.failure->message}};
+    }
+    pages.push_back(std::move(item));
+  }
+  nlohmann::json document{{"ok", !failed},
+                          {"command", "review extraction"},
+                          {"result", {{"source_id", source_id.value}, {"pages", std::move(pages)}}}};
+  if (failed) {
+    document["error"] = {{"code", "batch_incomplete"},
+                         {"message", "One or more pages were refused; see result.pages. "
+                                     "Other submitted pages remain reviewed."}};
+  }
+  return document;
+}
+
 /// Discover a project while preserving review-specific error classification.
 void discover_review_project_if_unspecified(
     std::filesystem::path& project, const CLI::Option& project_option,
@@ -705,6 +759,10 @@ int main(const int argc, char** argv) {
   std::string revision_source_id;
   auto* revision_source_option = import_command->add_option(
       "--source", revision_source_id, "Add one file as a revision of this source ID");
+  bool handwritten_source = false;
+  import_command->add_flag(
+      "--handwritten", handwritten_source,
+      "Mark PDFs as handwriting: extract every page with Apple Vision OCR and require review");
   import_command->add_option("FILE", source_files, "Markdown, text, or PDF source file")
       ->required()
       ->expected(-1);
@@ -803,6 +861,22 @@ int main(const int argc, char** argv) {
       "--expect-text-sha256", expected_draft_sha256,
       "Refuse to preview, correct, or accept if the draft's text SHA-256 differs");
   expected_draft_option->needs(review_page_option)->excludes(draft_output_option);
+  // Batch loop: export every pending page to one folder, edit, submit them all.
+  // Single-page options all need --page, so excluding it separates the modes.
+  std::filesystem::path batch_export_directory;
+  std::filesystem::path batch_submit_directory;
+  bool accept_unchanged_drafts = false;
+  auto* batch_export_option = review_extraction_command->add_option(
+      "--export-dir", batch_export_directory,
+      "Write every page needing review (text and image) to a new or empty folder");
+  batch_export_option->excludes(review_page_option);
+  auto* batch_submit_option = review_extraction_command->add_option(
+      "--submit-dir", batch_submit_directory,
+      "Submit the edited page files of an exported folder");
+  batch_submit_option->excludes(review_page_option)->excludes(batch_export_option);
+  review_extraction_command->add_flag(
+      "--accept-unchanged", accept_unchanged_drafts,
+      "With --submit-dir, also accept drafts you did not edit")->needs(batch_submit_option);
 
   auto* proposal_command =
       app.add_subcommand("proposal", "Review immutable article proposals");
@@ -969,12 +1043,13 @@ int main(const int argc, char** argv) {
       kc::source_import::SourceImporter importer(project);
       std::vector<kc::source_import::ImportFileResult> results;
       if (revision_source_option->count() == 0U) {
-        results = importer.import_files(source_files);
+        results = importer.import_files(source_files, handwritten_source);
       } else {
         results.push_back(
             {source_files.front(),
              importer.import_file(source_files.front(),
-                                  {.source_id = kc::domain::SourceId{revision_source_id}}),
+                                  {.source_id = kc::domain::SourceId{revision_source_id},
+                                   .handwritten = handwritten_source}),
              std::nullopt});
       }
       int exit_code = 0;
@@ -1002,6 +1077,9 @@ int main(const int argc, char** argv) {
             }
             if (result.restored) {
               std::cout << "; restored historical content as latest";
+            }
+            if (result.source.handwritten) {
+              std::cout << "; handwritten";
             }
             std::cout << '\n';
           }
@@ -1122,6 +1200,55 @@ int main(const int argc, char** argv) {
                                              "review extraction");
       kc::review::ReviewService reviewer(project);
       const kc::domain::SourceId source_id{review_source_id};
+      if (batch_export_option->count() != 0U) {
+        const auto exported = reviewer.export_pending_pages(source_id, batch_export_directory);
+        const auto submit_command = project_command(project) + " review extraction " +
+                                    source_id.value + " --submit-dir " +
+                                    terminal_argument(kc::domain::path_to_utf8(exported.directory));
+        if (json_output) {
+          std::cout << batch_export_json(exported, submit_command).dump() << '\n';
+        } else if (!quiet) {
+          if (exported.pages.empty()) {
+            std::cout << "No pages need review.\n";
+          } else {
+            std::cout << "Exported " << exported.pages.size() << " page(s) to "
+                      << kc::domain::path_to_utf8(exported.directory)
+                      << "\nEdit each page-NNNN.txt beside its page-NNNN.png, then run:\n"
+                      << submit_command
+                      << "\nUnedited pages stay pending; add --accept-unchanged to accept them as is.\n";
+          }
+        }
+        return 0;
+      }
+      if (batch_submit_option->count() != 0U) {
+        const auto results = reviewer.submit_exported_pages(source_id, batch_submit_directory,
+                                                            accept_unchanged_drafts);
+        int exit_code = 0;
+        for (const auto& page : results) {
+          if (page.failure) exit_code = std::max(exit_code, review_exit_code(page.failure->kind));
+        }
+        if (json_output) {
+          std::cout << batch_submit_json(source_id, results).dump() << '\n';
+          return exit_code;
+        }
+        const auto count = [&](const kc::review::BatchPageOutcome outcome) {
+          return std::ranges::count(results, outcome, &kc::review::BatchPageResult::outcome);
+        };
+        for (const auto& page : results) {
+          if (page.failure) {
+            std::cerr << "kc review extraction: page " << page.page_number << ": "
+                      << page.failure->message << '\n';
+          }
+        }
+        if (!quiet) {
+          using Outcome = kc::review::BatchPageOutcome;
+          std::cout << count(Outcome::corrected) << " corrected, " << count(Outcome::accepted)
+                    << " accepted unchanged, " << count(Outcome::already_reviewed)
+                    << " already reviewed, " << count(Outcome::unedited)
+                    << " unedited (not submitted), " << count(Outcome::failed) << " failed\n";
+        }
+        return exit_code;
+      }
       std::optional<kc::review::PageCorrectionResult> correction;
       std::optional<kc::review::PageCorrectionPreview> correction_preview;
       const auto has_inline_correction = correction_text_option->count() != 0U;

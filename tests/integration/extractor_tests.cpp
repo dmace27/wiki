@@ -483,3 +483,54 @@ TEST_CASE("fatal PDF rendering failures are recorded without fake page rows") {
             "ORDER BY rowid DESC LIMIT 1")
             .find(temporary.path().string()) == std::string::npos);
 }
+
+TEST_CASE("handwritten sources use only handwriting OCR and hold every page", "[handwritten]") {
+  kc::test::TemporaryDirectory temporary;
+  const auto root = temporary.path() / "project";
+  static_cast<void>(kc::storage::initialize_project(init_options(root)));
+  const auto input = temporary.path() / "notes.pdf";
+  write_file(input, "%PDF handwritten fixture");
+  kc::source_import::SourceImporter importer(root);
+  const auto imported = importer.import_file(input);
+  const auto& source_id = imported.source.source_id;
+  const std::vector<std::optional<std::string>> native{"P(A/B) F P(B) A)", "garbled native text"};
+
+  // Extracted before the flag: the garbled embedded text is trusted.
+  kc::extraction::Extractor plain(root, std::make_unique<FakePdfAdapter>(native),
+                                  std::make_unique<FakeOcrProvider>());
+  CHECK(plain.extract(source_id).pages[0].text_status == kc::domain::TextStatus::native);
+  static_cast<void>(importer.import_file(input, {.source_id = source_id, .handwritten = true}));
+
+  // Cached native pages are not reused, and a missing handwriting engine is an
+  // error instead of a fallback to the configured one.
+  const auto kind_of = [&](const bool force) {
+    try {
+      static_cast<void>(plain.extract(source_id, force));
+    } catch (const kc::extraction::ExtractionError& error) {
+      return error.kind();
+    }
+    FAIL("extraction should have been refused");
+    return kc::extraction::ExtractionErrorKind::state_error;
+  };
+  CHECK(kind_of(false) == kc::extraction::ExtractionErrorKind::invalid_state);
+  CHECK(kind_of(true) == kc::extraction::ExtractionErrorKind::adapter_error);
+
+  auto pdf = std::make_unique<FakePdfAdapter>(native);
+  auto configured = std::make_unique<FakeOcrProvider>();
+  auto handwriting = std::make_unique<FakeOcrProvider>();
+  const auto* pdf_view = pdf.get();
+  const auto* configured_view = configured.get();
+  const auto* handwriting_view = handwriting.get();
+  kc::extraction::Extractor extractor(root, std::move(pdf), std::move(configured),
+                                      std::move(handwriting));
+  const auto result = extractor.extract(source_id, true);
+  CHECK(pdf_view->native_calls == 0U);
+  CHECK(configured_view->calls == 0U);
+  CHECK(handwriting_view->calls == 2U);
+  for (const auto& page : result.pages) {
+    CHECK(page.force_ocr);
+    CHECK(page.require_review);
+    CHECK(page.text_status != kc::domain::TextStatus::native);
+  }
+  CHECK(extractor.extract(source_id).reused);
+}

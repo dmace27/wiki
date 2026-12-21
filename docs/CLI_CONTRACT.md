@@ -18,9 +18,10 @@ Every command accepts:
 | `kc init` | `--vault PATH` | Create config, state directory, database, and initial migration. |
 | `kc doctor` | none | Check config, writable paths, SQLite, Poppler, OCR, and configured local model. |
 | `kc status` | none | Show source, page, proposal, and article counts plus pending work. |
-| `kc import` | `FILE... [--source SOURCE_ID]` | Create new logical sources, or explicitly revise one source with exactly one file; retain immutable bytes. |
+| `kc import` | `FILE... [--source SOURCE_ID] [--handwritten]` | Create new logical sources, or explicitly revise one source with exactly one file; retain immutable bytes. |
 | `kc extract` | `SOURCE_ID [--force] [--require-review \| --review-page N ...] [--ocr-all \| --ocr-page N ...]` | Extract PDF pages with optional page-level review and OCR overrides. |
 | `kc review extraction` | `SOURCE_ID [--page N] [--text TEXT \| --text-file PATH \| --accept \| --draft-out PATH] [--preview] [--expect-text-sha256 SHA256] [--open-image]` | Inspect current image/text/status; export a draft, preview a correction's diff, accept unchanged, or correct text. Cited corrections retain old identities. Every option except listing requires `--page`. |
+| `kc review extraction` | `SOURCE_ID --export-dir PATH \| --submit-dir PATH [--accept-unchanged]` | Export every page needing review to a folder, or submit its edited files. Excludes `--page`. |
 | `kc compile` | `--concept TITLE [--source SOURCE_ID...] [--regenerate]` | Select new evidence and create a validated pending proposal; updates accumulate by default. `--regenerate` explicitly proposes replacement of an existing article. |
 | `kc proposal list` | `[--status STATUS]` | List proposals. |
 | `kc proposal show` | `PROPOSAL_ID [--allow-overwrite-user-file]` | Show exact Markdown/diff, destination/collisions/validation, citations, and preview token. |
@@ -74,7 +75,16 @@ Repeating current bytes is idempotent. Returning to historical bytes creates a
 new latest version. Identical bytes share retained storage across identities.
 Run `kc init` to upgrade existing projects before using these rules.
 
-Successful JSON import entries include `outcome` (`new_source`, `new_revision`,
+`--handwritten` marks PDF sources as handwriting; other file kinds fail with
+exit 2. Extraction then uses Apple Vision on every page and holds each for
+review, without `--ocr-all`, `--require-review`, or a `kc.json` change. Where
+Apple Vision is unavailable, it fails with exit 4 and does not fall back. The
+setting covers later revisions and cannot be cleared. To mark an existing
+source, run `kc import --source SOURCE_ID --handwritten FILE` with the same
+file. Its extracted native pages are held from compilation at once, and
+`kc extract --force` is needed unless every page already used `--ocr-all`.
+
+Successful JSON import entries include `handwritten`, `outcome` (`new_source`, `new_revision`,
 or `unchanged`), `source_created`, `version_created`, `deduplicated` (retained
 bytes reused), and `restored` (historical bytes activated in a new revision).
 `deduplicated` can be true while `version_created` is true.
@@ -137,6 +147,12 @@ replace an existing one. `--preview` with `--text` or `--text-file` returns
 whether a new page identity would be created) and changes no state.
 `--expect-text-sha256` binds a preview, correction, or acceptance to the draft
 the reviewer inspected; a changed draft fails with exit 3 (`invalid_state`).
+
+`--submit-dir` handles each page on its own. JSON `result.pages` lists each
+`page_number` and `outcome`: `corrected`, `accepted`, `already_reviewed`,
+`unedited`, or `failed` (with `error`). If any page fails, top-level `ok` is
+false with code `batch_incomplete`, other pages stay submitted, and the exit
+code is the highest per-page code. Unedited pages are not a failure.
 
 Use `kc extract SOURCE_ID --require-review` for a PDF with a suspect text
 layer, or repeat `--review-page N` to flag specific physical pages in a mixed

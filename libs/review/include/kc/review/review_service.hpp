@@ -11,6 +11,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace kc::review {
@@ -93,6 +94,47 @@ struct PageCorrectionPreview {
   bool compile_eligible_now{false};
 };
 
+/// One draft written by a batch export.
+struct ExportedPage {
+  std::uint32_t page_number{1};
+  std::filesystem::path text_path;
+  std::optional<std::filesystem::path> image_path;
+};
+
+/// Result of exporting every page that still needs a reviewer.
+struct BatchExportResult {
+  domain::SourceId source_id;
+  domain::SourceVersionId source_version_id;
+  std::filesystem::path directory;
+  /// Empty when nothing needs review; no directory is created then.
+  std::vector<ExportedPage> pages;
+};
+
+/// What a batch submission did with one exported page.
+enum class BatchPageOutcome {
+  corrected,         ///< The edited text was recorded as reviewed.
+  accepted,          ///< The unedited draft was accepted on request.
+  already_reviewed,  ///< An earlier submission already recorded this text.
+  unedited,          ///< The draft was not edited, so the page is still pending.
+  failed,            ///< The page was refused; its review state is unchanged.
+};
+
+/// Convert an outcome to its stable snake_case JSON value.
+[[nodiscard]] std::string_view to_string(BatchPageOutcome value);
+
+struct BatchPageFailure {
+  ReviewErrorKind kind{ReviewErrorKind::state_error};
+  std::string message;
+};
+
+/// `correction` is set for corrected/accepted pages, `failure` for failed ones.
+struct BatchPageResult {
+  std::uint32_t page_number{1};
+  BatchPageOutcome outcome{BatchPageOutcome::unedited};
+  std::optional<PageCorrectionResult> correction;
+  std::optional<BatchPageFailure> failure;
+};
+
 /// Compact proposal metadata used by `kc proposal list`.
 struct ProposalSummary {
   domain::ProposalId proposal_id;
@@ -170,6 +212,16 @@ class ReviewService {
   [[nodiscard]] PageCorrectionResult accept_page_text(
       const domain::SourceId& source_id, std::uint32_t page_number,
       const std::optional<std::string>& expected_text_sha256 = std::nullopt) const;
+  /// Write each pending or failed page's text and image, plus a manifest of
+  /// draft hashes, into a new or empty directory. Changes no review state.
+  [[nodiscard]] BatchExportResult export_pending_pages(
+      const domain::SourceId& source_id, const std::filesystem::path& directory) const;
+  /// Submit the edited files of an exported directory, each page on its own, so
+  /// one refused page never blocks others. Rerunning is safe. Unedited drafts
+  /// stay pending unless `accept_unchanged` is set.
+  [[nodiscard]] std::vector<BatchPageResult> submit_exported_pages(
+      const domain::SourceId& source_id, const std::filesystem::path& directory,
+      bool accept_unchanged = false) const;
   /// Return an absolute, containment/hash-verified image for a selected page.
   [[nodiscard]] std::filesystem::path page_image(const domain::SourceId& source_id,
                                                std::uint32_t page_number) const;

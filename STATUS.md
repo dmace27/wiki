@@ -12,14 +12,15 @@ The core pipeline works. Import, extract, review, compile, approve, apply, and
 search all ran end to end on real notes with the real local model. The
 deterministic suites passed in both the development and sanitizer builds.
 
-You can't yet use it on your notes day to day. Two things still block that
-(item 1 was fixed after this report was first written):
+Three things blocked day-to-day use on your notes. The first two were fixed
+after this report was first written:
 
 1. **Fixed: updating an article that already exists.** Every update compile
    used to fail because Gemma omits `article_id`.
-2. **Goodnotes handwriting costs too much manual work.** With default
-   settings, garbled handwriting is trusted as text. With the safe settings,
-   every page must be corrected by hand before it can be compiled.
+2. **Fixed: Goodnotes handwriting cost too much manual work.**
+   `kc import --handwritten` turns on Apple Vision OCR and review for every
+   page, and pages can be corrected in one batch. The OCR text itself still
+   has as many errors as before.
 3. **The CLI gives you no way back into a project.** `kc status` and
    `kc doctor` don't exist, and nothing lists your sources. You have to keep
    source IDs yourself or query SQLite.
@@ -64,28 +65,19 @@ because it can mean the model wrote about another concept. Regression tests
 cover a missing, wrong, and malformed ID, and a create followed by an update
 passed with `gemma3:12b`.
 
-**2. Make handwriting the safe default.** Today, safe extraction depends on
-remembering `--ocr-all --require-review` and editing `kc.json` to select
-`apple-vision`. Suggested fixes:
+**2. Make handwriting safe to import. Done.** `kc import --handwritten FILE`
+makes extraction use Apple Vision on every page and hold each for review. You
+still have to pass the flag: a Goodnotes PDF imported without it is trusted as
+text. A possible follow-up is to suggest the flag when the PDF producer field
+names a handwriting exporter, such as Goodnotes' "iOS Quartz PDFContext".
 
-- Default to `apple-vision` on macOS, or have `kc init` ask which OCR provider
-  to use.
-- Add a per-source "handwritten" flag, for example
-  `kc import --handwritten FILE`, that turns on OCR and review automatically.
-- Detect common handwriting exporters from the PDF producer field, such as
-  Goodnotes' "iOS Quartz PDFContext", and default those files to review.
-  Treat this only as a hint.
-
-**3. Make the review queue workable for 58 pages.** Correcting one page at a
-time through `--draft-out`, an editor, `--preview`, and submit is too slow
-for a whole notebook. Options:
-
-- Batch mode: export every pending page to one folder, edit the files, then
-  submit them all.
-- Let a page compile once you accept it as "good enough", and track it as
-  "accepted with errors".
-- Use an LLM cleanup pass that turns the OCR draft into a correction
-  suggestion. The suggestion still needs your review.
+**3. Make the review queue workable for 58 pages. Done for batches.**
+`kc review extraction SOURCE_ID --export-dir DIR` writes every pending page,
+and `--submit-dir DIR` submits the ones you edited. On the 59-page Goodnotes
+export, a debug build submitted 3 edited pages in 3 s and accepted the other 55
+in 36 s. `--accept-unchanged` accepts drafts as they are, but nothing yet
+records them as "accepted with errors". An LLM cleanup pass that suggests
+corrections is also still open.
 
 UniMERNet reached 9/35 exact formulas in the benchmark, but it isn't
 connected to extraction yet. Formulas remain the weakest area, at 77.5% token
@@ -157,12 +149,12 @@ cmake --preset dev && cmake --build --preset dev
 KC="$PWD/build/dev/apps/kc/kc"
 
 mkdir ~/kc-notes && cd ~/kc-notes && $KC init --vault vault
-# Edit kc.json: "ocr": {"default": "apple-vision", "language": "en-US"}
 
-$KC --json import "My Notes.pdf"            # save the src_... ID somewhere
-$KC extract SRC_ID --ocr-all --require-review   # for handwritten PDFs
-$KC review extraction SRC_ID --page N --draft-out page-N.txt --open-image
-# fix page-N.txt, then submit with the command it prints
+$KC --json import --handwritten "My Notes.pdf"   # save the src_... ID somewhere
+$KC extract SRC_ID      # exits 4 if a page, such as a blank cover, has no text
+$KC review extraction SRC_ID --export-dir my-notes-review
+# fix each page-NNNN.txt beside its image; submit as often as you like
+$KC review extraction SRC_ID --submit-dir my-notes-review
 $KC compile --concept "Topic" --source SRC_ID
 $KC proposal show PRP_ID        # then the approve command it prints
 $KC apply PRP_ID

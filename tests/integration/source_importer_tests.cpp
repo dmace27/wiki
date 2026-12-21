@@ -317,3 +317,37 @@ TEST_CASE("legacy projects require the source identity migration before importin
   kc::storage::Database database(initialized.state_path);
   CHECK(database.scalar_integer("SELECT COUNT(*) FROM sources") == 2);
 }
+
+TEST_CASE("handwritten imports accept only PDFs and hold already extracted pages", "[handwritten]") {
+  kc::test::TemporaryDirectory temporary;
+  const auto root = temporary.path() / "project";
+  const auto initialized = kc::storage::initialize_project(init_options(root));
+  const auto pdf = temporary.path() / "notes.pdf";
+  const auto text = temporary.path() / "notes.txt";
+  write_file(pdf, "%PDF fixture");
+  write_file(text, "typed");
+  kc::source_import::SourceImporter importer(root);
+
+  const auto batch = importer.import_files({text, pdf}, true);
+  REQUIRE(batch[0].failure);
+  CHECK(batch[0].failure->kind == kc::source_import::ImportErrorKind::invalid_input);
+  REQUIRE(batch[1].result);
+  CHECK(batch[1].result->source.handwritten);
+
+  // Marking an existing source works with unchanged bytes and stops its
+  // trusted native pages from being compiled.
+  const auto plain = importer.import_file(pdf);
+  CHECK_FALSE(plain.source.handwritten);
+  kc::storage::Database database(initialized.state_path);
+  database.execute("INSERT INTO source_pages(page_id,source_version_id,page_number,text_status,text_sha256) "
+                   "VALUES ('p1','" + plain.version.source_version_id.value + "',1,'native','h')");
+  const auto marked = importer.import_file(
+      pdf, {.source_id = plain.source.source_id, .handwritten = true});
+  CHECK_FALSE(marked.version_created);
+  CHECK(marked.source.handwritten);
+  CHECK(database.scalar_integer("SELECT require_review FROM source_pages") == 1);
+
+  // Later revisions keep the setting without repeating the flag.
+  write_file(pdf, "%PDF fixture, revised");
+  CHECK(importer.import_file(pdf, {.source_id = plain.source.source_id}).source.handwritten);
+}

@@ -108,6 +108,8 @@ struct Source {
   SourceKind source_kind{SourceKind::text};
   Timestamp created_at;
   std::optional<Timestamp> archived_at;
+  /// Extract every page with handwriting OCR and hold it for review.
+  bool handwritten{false};
 };
 
 struct SourceVersion {

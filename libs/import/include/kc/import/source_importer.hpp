@@ -44,6 +44,9 @@ struct ImportResult {
 struct ImportOptions {
   /// Omit to create a new logical source; supply to revise an existing source.
   std::optional<domain::SourceId> source_id;
+  /// Mark a PDF source as handwriting. With `source_id`, this also marks an
+  /// existing source, even when its bytes are unchanged. It is never cleared.
+  bool handwritten{false};
 };
 
 struct ImportFailure {
@@ -75,8 +78,9 @@ class SourceImporter {
 
   /// Import new sources in argument order, continuing after per-file failures.
   /// Each success commits independently and remains visible in the result.
+  /// `handwritten` applies to every file, so a non-PDF input then fails.
   [[nodiscard]] std::vector<ImportFileResult> import_files(
-      const std::vector<std::filesystem::path>& input_paths);
+      const std::vector<std::filesystem::path>& input_paths, bool handwritten = false);
 
  private:
   std::filesystem::path project_root_;

@@ -188,6 +188,19 @@ the page `reviewed`:
   --text-file corrected-page.txt
 ```
 
+For handwritten PDFs, mark the source at import and correct pages in a batch:
+
+```bash
+./build/dev/apps/kc/kc import --handwritten "./My Notes.pdf"
+./build/dev/apps/kc/kc extract src_01J...
+./build/dev/apps/kc/kc review extraction src_01J... --export-dir ./out/my-notes-review
+# Edit each page-NNNN.txt beside its page-NNNN.png.
+./build/dev/apps/kc/kc review extraction src_01J... --submit-dir ./out/my-notes-review
+```
+
+This uses Apple Vision (macOS 13 or later) on every page, whatever `kc.json`
+selects. See [batch correction](docs/REVIEW_EXPERIENCE.md#correct-many-pages-in-a-batch).
+
 To correct an OCR draft against its page, export the draft to a new file, edit
 it beside the opened image, and preview the diff before submitting. The export
 prints the preview and submit commands with the draft's text hash, so the

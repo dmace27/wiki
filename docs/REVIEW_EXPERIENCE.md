@@ -187,6 +187,32 @@ extraction method, OCR override, image, and image hash, and marks the text
 `reviewed`. The preview compares text only. It does not render mathematics or
 assess whether a correction matches the image.
 
+## Correct many pages in a batch
+
+```bash
+kc review extraction SOURCE_ID --export-dir notes-review
+# Edit each page-NNNN.txt beside its page-NNNN.png.
+kc review extraction SOURCE_ID --submit-dir notes-review
+```
+
+`--export-dir` writes the text and image of every page that needs review,
+including failed pages, which start blank. The folder must be new or empty, so
+unsubmitted edits are never replaced. `manifest.json` records each draft's page
+ID and text hash; leave it in place. Exporting changes no review state.
+
+`--submit-dir` submits each edited page through the single-page correction
+path. You can submit after any number of edits and run it again later:
+
+- An unedited page stays pending. Changes an editor makes by only saving the
+  file (line endings, whitespace at the end) do not count as edits.
+- `--accept-unchanged` also accepts unedited drafts as they are. This makes
+  uncorrected OCR eligible for compilation. Blank pages still stay pending.
+- A page that changed after export, or whose file is missing, blank after an
+  edit, or not UTF-8, is refused and reported. The other pages still submit.
+- After a page is submitted, further edits to its file are refused. Correct
+  that page with `--page N --text-file`.
+- A folder from another source or an older source revision is refused.
+
 ## Corrections after citation and retained history
 
 Current pages are selected by `source_pages.is_current`. Migration 006 preserves

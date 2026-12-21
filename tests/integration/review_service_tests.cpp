@@ -402,3 +402,123 @@ TEST_CASE("an exported draft hash rejects preview, correction, and acceptance af
   CHECK(database.scalar_text("SELECT text_status FROM source_pages") == "reviewed");
   CHECK(database.scalar_text("SELECT extraction_method FROM source_pages") == "ocr");
 }
+
+namespace {
+
+/// Two pending OCR pages, one failed page, and one typed page that needs no review.
+kc::domain::SourceId seed_batch_source(const std::filesystem::path& root,
+                                       kc::storage::Database& database) {
+  const auto input = root / "incoming" / "notes.txt";
+  write_file(input, "Page four is typed.\n");
+  kc::source_import::SourceImporter importer(root);
+  const auto imported = importer.import_file(input);
+  static_cast<void>(kc::extraction::Extractor(root).extract(imported.source.source_id));
+  database.execute("UPDATE source_pages SET page_number = 4");
+  const auto image = std::filesystem::path(".knowledge-compiler/pages/batch.png");
+  write_file(root / image, "image");
+  const auto add = [&](const int number, const std::string_view text, const std::string_view status) {
+    database.execute(
+        "INSERT INTO source_pages(page_id,source_version_id,page_number,image_path,image_sha256,"
+        "text,text_status,text_sha256,extraction_method) VALUES (" +
+        sql_string(kc::domain::generate_page_id().value) + "," +
+        sql_string(imported.version.source_version_id.value) + "," + std::to_string(number) + "," +
+        sql_string(image.generic_string()) + "," + sql_string(kc::source_import::sha256_text("image")) +
+        "," + sql_string(text) + "," + sql_string(status) + "," +
+        sql_string(kc::source_import::sha256_text(text)) + ",'ocr')");
+  };
+  add(1, "", "failed");
+  add(2, "belifa baed on enidere\n", "ocr_unreviewed");
+  add(3, "Bayes theorem\n", "ocr_unreviewed");
+  return imported.source.source_id;
+}
+
+std::string page_state(kc::storage::Database& database) {
+  return database.scalar_text(
+      "SELECT group_concat(page_number || ':' || text_status || ':' || evidence_revision, ' ') FROM "
+      "(SELECT * FROM source_pages WHERE is_current = 1 ORDER BY page_number)");
+}
+
+}  // namespace
+
+TEST_CASE("batch review submits only edited pages and can be rerun", "[batch-review]") {
+  using Outcome = kc::review::BatchPageOutcome;
+  kc::test::TemporaryDirectory temporary;
+  const auto root = temporary.path() / "project";
+  const auto initialized = kc::storage::initialize_project(init_options(root));
+  kc::storage::Database database(initialized.state_path);
+  const auto source_id = seed_batch_source(root, database);
+  kc::review::ReviewService reviewer(root);
+  const auto folder = temporary.path() / "batch";
+
+  const auto before = page_state(database);
+  const auto exported = reviewer.export_pending_pages(source_id, folder);
+  REQUIRE(exported.pages.size() == 3U);  // The typed page 4 is left out.
+  CHECK(page_state(database) == before);
+  CHECK(read_file(folder / "page-0002.txt") == "belifa baed on enidere\n");
+  CHECK(read_file(folder / "page-0002.png") == "image");
+  CHECK_THROWS_AS(reviewer.export_pending_pages(source_id, folder), kc::review::ReviewError);
+
+  // Page 3 was only re-saved by an editor, which must not count as a review.
+  write_file(folder / "page-0002.txt", "belief based on evidence\n");
+  write_file(folder / "page-0003.txt", "Bayes theorem\r\n\r\n");
+  const auto first = reviewer.submit_exported_pages(source_id, folder);
+  REQUIRE(first.size() == 3U);
+  CHECK(first[0].outcome == Outcome::unedited);
+  CHECK(first[1].outcome == Outcome::corrected);
+  CHECK(first[2].outcome == Outcome::unedited);
+  CHECK(page_state(database) == "1:failed:0 2:reviewed:1 3:ocr_unreviewed:0 4:native:0");
+
+  // Accepting unedited drafts keeps the draft's exact text, leaves the blank
+  // failed page pending, and does not resubmit page 2.
+  const auto second = reviewer.submit_exported_pages(source_id, folder, true);
+  CHECK(second[0].outcome == Outcome::unedited);
+  CHECK(second[1].outcome == Outcome::already_reviewed);
+  CHECK(second[2].outcome == Outcome::accepted);
+  CHECK(page_state(database) == "1:failed:0 2:reviewed:1 3:reviewed:1 4:native:0");
+  CHECK(database.scalar_text("SELECT text FROM source_pages WHERE page_number = 3") == "Bayes theorem\n");
+}
+
+TEST_CASE("a refused batch page keeps newer text and does not block others", "[batch-review]") {
+  using Outcome = kc::review::BatchPageOutcome;
+  kc::test::TemporaryDirectory temporary;
+  const auto root = temporary.path() / "project";
+  const auto initialized = kc::storage::initialize_project(init_options(root));
+  kc::storage::Database database(initialized.state_path);
+  const auto source_id = seed_batch_source(root, database);
+  kc::review::ReviewService reviewer(root);
+  const auto folder = temporary.path() / "batch";
+  static_cast<void>(reviewer.export_pending_pages(source_id, folder));
+
+  // Page 2 changes after export, page 1 is unreadable text, page 3 is fine.
+  static_cast<void>(reviewer.correct_page_text(source_id, 2, "Newer correction\n"));
+  write_file(folder / "page-0001.txt", "bad \xff bytes");
+  write_file(folder / "page-0002.txt", "Stale correction\n");
+  write_file(folder / "page-0003.txt", "Bayes' theorem\n");
+  const auto results = reviewer.submit_exported_pages(source_id, folder);
+  REQUIRE(results[0].failure);
+  CHECK(results[0].failure->kind == kc::review::ReviewErrorKind::invalid_input);
+  REQUIRE(results[1].failure);
+  CHECK(results[1].failure->kind == kc::review::ReviewErrorKind::invalid_state);
+  CHECK(results[2].outcome == Outcome::corrected);
+  CHECK(database.scalar_text("SELECT text FROM source_pages WHERE page_number = 2") == "Newer correction\n");
+  CHECK(page_state(database) == "1:failed:0 2:reviewed:1 3:reviewed:1 4:native:0");
+
+  // An unedited but outdated draft is not accepted over the newer text either.
+  write_file(folder / "page-0002.txt", "belifa baed on enidere\n");
+  std::filesystem::remove(folder / "page-0003.txt");
+  const auto accepted = reviewer.submit_exported_pages(source_id, folder, true);
+  CHECK(accepted[1].outcome == Outcome::failed);
+  CHECK(accepted[2].outcome == Outcome::failed);
+  CHECK(database.scalar_text("SELECT text FROM source_pages WHERE page_number = 2") == "Newer correction\n");
+
+  // A folder never applies to another source or a newer source revision.
+  const auto other_file = temporary.path() / "other.txt";
+  write_file(other_file, "Other notes\n");
+  kc::source_import::SourceImporter importer(root);
+  const auto other = importer.import_file(other_file);
+  static_cast<void>(kc::extraction::Extractor(root).extract(other.source.source_id));
+  CHECK_THROWS_AS(reviewer.submit_exported_pages(other.source.source_id, folder), kc::review::ReviewError);
+  static_cast<void>(importer.import_file(other_file, {.source_id = source_id}));
+  static_cast<void>(kc::extraction::Extractor(root).extract(source_id));
+  CHECK_THROWS_AS(reviewer.submit_exported_pages(source_id, folder), kc::review::ReviewError);
+}

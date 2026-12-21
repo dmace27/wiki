@@ -152,6 +152,38 @@ if(NOT submit_status EQUAL 0 OR
   message(FATAL_ERROR "bound correction failed (${submit_status}): ${submit_error} ${submit_output}")
 endif()
 
+# Batch options reject single-page options, and a source with nothing pending
+# exports successfully without creating a folder.
+set(batch_folder "${KC_TEST_ROOT}/work/batch")
+execute_process(
+  COMMAND "${KC_EXE}" --project "${KC_TEST_ROOT}" --json review extraction
+          "${source_id}" --export-dir "${batch_folder}"
+  RESULT_VARIABLE batch_status
+  OUTPUT_VARIABLE batch_output
+)
+if(NOT batch_status EQUAL 0 OR NOT batch_output MATCHES "\"pages\":\\[\\]" OR
+   EXISTS "${batch_folder}")
+  message(FATAL_ERROR "empty batch export used the wrong contract: ${batch_output}")
+endif()
+execute_process(
+  COMMAND "${KC_EXE}" --project "${KC_TEST_ROOT}" --json review extraction
+          "${source_id}" --submit-dir "${batch_folder}"
+  RESULT_VARIABLE batch_status
+  OUTPUT_VARIABLE batch_output
+)
+if(NOT batch_status EQUAL 2 OR NOT batch_output MATCHES "manifest.json")
+  message(FATAL_ERROR "missing batch folder used the wrong contract: ${batch_output}")
+endif()
+execute_process(
+  COMMAND "${KC_EXE}" --project "${KC_TEST_ROOT}" review extraction
+          "${source_id}" --page 1 --export-dir "${batch_folder}"
+  RESULT_VARIABLE batch_status
+  OUTPUT_QUIET ERROR_QUIET
+)
+if(NOT batch_status EQUAL 2)
+  message(FATAL_ERROR "--export-dir accepted --page")
+endif()
+
 set(missing_proposal "prp_01J00000000000000000000000")
 execute_process(
   COMMAND "${KC_EXE}" --project "${KC_TEST_ROOT}" --json proposal show

@@ -26,3 +26,7 @@ kc proposal reject PROPOSAL_ID --reason "Found an extraction error"
 ```
 
 See [exact preview, JSON, correction history, and verification](../../docs/REVIEW_EXPERIENCE.md).
+
+`batch_correction.cpp` exports pending pages to a folder and submits the edited
+files. It stores nothing itself: the manifest supplies the page ID and draft
+hash that `correct_page_text` checks for each page.

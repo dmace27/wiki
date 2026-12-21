@@ -62,9 +62,12 @@ struct ExtractionOcrOverride {
 class Extractor {
  public:
   explicit Extractor(std::filesystem::path project_root);
+  /// `handwriting_provider` serves sources marked as handwriting. Without it,
+  /// extracting such a source fails instead of using `ocr_provider`.
   Extractor(std::filesystem::path project_root,
             std::unique_ptr<PdfAdapter> pdf_adapter,
-            std::unique_ptr<OcrProvider> ocr_provider);
+            std::unique_ptr<OcrProvider> ocr_provider,
+            std::unique_ptr<OcrProvider> handwriting_provider = nullptr);
 
   /// Extract the newest version for `source_id`.
   ///
@@ -73,6 +76,7 @@ class Extractor {
   /// current identities with predecessor links instead of rewriting history.
   /// OCR failures still produce durable page rows with a failed status.
   /// Applying either override to existing pages requires a forced extraction.
+  /// A source marked as handwriting always uses OCR and review on every page.
   [[nodiscard]] ExtractionResult extract(
       const domain::SourceId& source_id, bool force = false,
       const ExtractionReviewOverride& review_override = {},
@@ -83,6 +87,7 @@ class Extractor {
   domain::ProjectConfig config_;
   std::unique_ptr<PdfAdapter> pdf_adapter_;
   std::unique_ptr<OcrProvider> ocr_provider_;
+  std::unique_ptr<OcrProvider> handwriting_provider_;
 };
 
 }  // namespace kc::extraction

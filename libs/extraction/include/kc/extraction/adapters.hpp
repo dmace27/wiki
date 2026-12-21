@@ -128,4 +128,9 @@ class TesseractOcrProvider final : public OcrProvider {
 [[nodiscard]] std::unique_ptr<OcrProvider> make_local_ocr_provider(
     std::string_view provider, const std::string& language);
 
+/// Create the engine used for sources marked as handwriting. Return null where
+/// none is available, so callers report that instead of using a weaker engine.
+[[nodiscard]] std::unique_ptr<OcrProvider> make_handwriting_ocr_provider(
+    const std::string& language);
+
 }  // namespace kc::extraction

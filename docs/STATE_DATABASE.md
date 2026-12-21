@@ -90,6 +90,10 @@ Existing native and unreviewed OCR rows retain their known method. Older
 reviewed rows keep their review and record the method as unknown.
 See [durable apply, recovery and reviewed restoration](APPLY_RECOVERY.md).
 
+Migration `010_handwritten_sources.sql` adds `sources.handwritten`, default 0.
+It belongs to the source, so every later revision inherits it. Import and
+extraction require this migration.
+
 ## Initial migration
 
 Save this as `migrations/001_initial.sql` when implementation begins.

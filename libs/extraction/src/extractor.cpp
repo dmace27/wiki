@@ -36,6 +36,7 @@ struct SourceRecord {
   domain::SourceKind kind;
   std::filesystem::path stored_path;
   std::string sha256;
+  bool handwritten{false};
 };
 
 class Statement {
@@ -233,7 +234,7 @@ SourceRecord find_latest_source_version(
   Statement statement(
       connection,
       "SELECT s.source_id, v.source_version_id, s.source_kind, v.stored_path "
-      " , v.sha256 FROM sources s JOIN source_versions v ON v.source_id = s.source_id "
+      " , v.sha256, s.handwritten FROM sources s JOIN source_versions v ON v.source_id = s.source_id "
       "WHERE s.source_id = ? AND s.archived_at IS NULL "
       "ORDER BY v.rowid DESC LIMIT 1");
   statement.bind_text(1, source_id.value);
@@ -248,7 +249,8 @@ SourceRecord find_latest_source_version(
       .version_id = {statement.text(1)},
       .kind = parse_kind(statement.text(2)),
       .stored_path = domain::path_from_utf8(statement.text(3)),
-      .sha256 = statement.text(4)};
+      .sha256 = statement.text(4),
+      .handwritten = statement.integer(5) != 0};
   if (!is_safe_relative(result.stored_path)) {
     throw ExtractionError(
         ExtractionErrorKind::state_error,
@@ -575,6 +577,7 @@ Extractor::Extractor(std::filesystem::path project_root)
   try {
     ocr_provider_ = make_local_ocr_provider(
         config_.providers.ocr.default_provider, config_.providers.ocr.language);
+    handwriting_provider_ = make_handwriting_ocr_provider(config_.providers.ocr.language);
   } catch (const AdapterError& error) {
     throw ExtractionError(ExtractionErrorKind::invalid_project, error.what());
   }
@@ -582,12 +585,14 @@ Extractor::Extractor(std::filesystem::path project_root)
 
 Extractor::Extractor(std::filesystem::path project_root,
                      std::unique_ptr<PdfAdapter> pdf_adapter,
-                     std::unique_ptr<OcrProvider> ocr_provider)
+                     std::unique_ptr<OcrProvider> ocr_provider,
+                     std::unique_ptr<OcrProvider> handwriting_provider)
     : project_root_(
           std::filesystem::absolute(std::move(project_root)).lexically_normal()),
       config_(read_config(project_root_)),
       pdf_adapter_(std::move(pdf_adapter)),
-      ocr_provider_(std::move(ocr_provider)) {
+      ocr_provider_(std::move(ocr_provider)),
+      handwriting_provider_(std::move(handwriting_provider)) {
   if (!std::filesystem::is_regular_file(
           checked_state_path(project_root_, config_))) {
     throw ExtractionError(
@@ -607,6 +612,11 @@ ExtractionResult Extractor::extract(
     const ExtractionOcrOverride& ocr_override) {
   static_cast<void>(read_config(project_root_));
   storage::Database database(checked_state_path(project_root_, config_));
+  if (database.scalar_integer(
+          "SELECT COUNT(*) FROM schema_migrations WHERE version = 10") != 1) {
+    throw ExtractionError(ExtractionErrorKind::invalid_project,
+                          "project state needs a newer schema; run 'kc init' first");
+  }
   // Both readers share one SQLite snapshot; no lock is held across adapters.
   database.execute("BEGIN;");
   const auto source = find_latest_source_version(database.native_handle(), source_id);
@@ -641,6 +651,14 @@ ExtractionResult Extractor::extract(
                           "choose either all pages or individual pages for OCR");
   }
   if (!force && !existing.empty()) {
+    // Pages extracted before the source was marked may hold embedded text.
+    // Reusing them would silently ignore the handwriting setting.
+    if (source.handwritten &&
+        std::ranges::any_of(existing, [](const auto& page) { return !page.force_ocr; })) {
+      throw ExtractionError(ExtractionErrorKind::invalid_state,
+                            "source was marked handwritten after extraction; use --force to run "
+                            "OCR on every page (this resets reviewed pages)");
+    }
     if (has_review_override || has_ocr_override) {
       throw ExtractionError(ExtractionErrorKind::invalid_state,
                             "source is already extracted; use --force to add an extraction override");
@@ -652,6 +670,11 @@ ExtractionResult Extractor::extract(
         .reused = true,
         .failed_pages = count_failed(existing)};
   }
+  if (source.handwritten && !handwriting_provider_) {
+    throw ExtractionError(ExtractionErrorKind::adapter_error,
+                          "handwritten sources need Apple Vision OCR (macOS 13 or later)");
+  }
+  auto& ocr_provider = source.handwritten ? *handwriting_provider_ : *ocr_provider_;
   // Referenced evidence stays immutable. A forced retry creates new current
   // page identities/images rather than mutating the cited historical rows.
   const bool new_revision = force && pages_are_cited(database.native_handle(), source.version_id);
@@ -666,7 +689,7 @@ ExtractionResult Extractor::extract(
           : std::string_view("plain-text");
   const auto ocr_name =
       source.kind == domain::SourceKind::pdf
-          ? std::optional<std::string_view>(ocr_provider_->name())
+          ? std::optional<std::string_view>(ocr_provider.name())
           : std::nullopt;
   insert_run(
       database.native_handle(), run_id, source, extractor_name, ocr_name);
@@ -758,9 +781,9 @@ ExtractionResult Extractor::extract(
                 image_directory /
                 ("page-" + padded_page_number(rendered.page_number) + ".png"),
             .text_status = domain::TextStatus::failed,
-            .require_review = review_override.all_pages ||
+            .require_review = source.handwritten || review_override.all_pages ||
                               review_pages.contains(rendered.page_number),
-            .force_ocr = ocr_override.all_pages ||
+            .force_ocr = source.handwritten || ocr_override.all_pages ||
                          ocr_pages.contains(rendered.page_number)};
 
         if (rendered.page_number != pages.size() + 1U ||
@@ -796,7 +819,7 @@ ExtractionResult Extractor::extract(
           page.extraction_method = domain::ExtractionMethod::ocr;
           std::string failure;
           try {
-            auto ocr = ocr_provider_->recognize(rendered.image_path);
+            auto ocr = ocr_provider.recognize(rendered.image_path);
             if (!domain::is_valid_source_text(ocr.text)) {
               throw ExtractionError(ExtractionErrorKind::adapter_error,
                                     "OCR text must be UTF-8 without embedded NULs");
@@ -813,7 +836,7 @@ ExtractionResult Extractor::extract(
           }
           if (page.text_status == domain::TextStatus::failed && ocr_error.empty()) {
             ocr_error = "Page " + std::to_string(page.page_number) + " (" +
-                        std::string(ocr_provider_->name()) + "): " +
+                        std::string(ocr_provider.name()) + "): " +
                         (failure.empty() ? "no usable OCR text" : failure);
           }
         }

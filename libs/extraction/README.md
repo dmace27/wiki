@@ -37,6 +37,10 @@ languages use the framework's language tags. For the Tesseract baseline,
 set `default` to `tesseract` and use a Tesseract language such as `eng`.
 The chosen provider is the only OCR engine tried.
 
+For a handwritten PDF, `kc import --handwritten FILE` selects `apple-vision`,
+OCR, and review for every page, independent of these settings except
+`language`. The options below control individual pages of mixed PDFs.
+
 ```sh
 kc init
 kc extract SOURCE_ID --ocr-page 2 --ocr-page 6 --ocr-page 14 --ocr-page 16
