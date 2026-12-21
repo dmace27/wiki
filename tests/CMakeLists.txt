@@ -13,6 +13,7 @@ add_executable(kc_tests
   integration/migration_runner_tests.cpp
   integration/project_initializer_tests.cpp
   integration/review_service_tests.cpp
+  integration/project_status_tests.cpp
   integration/search_index_tests.cpp
   unit/rendered_diff_tests.cpp
   unit/concept_identity_tests.cpp
@@ -34,6 +35,7 @@ target_link_libraries(
     kc::models
     kc::review
     kc::search
+    kc::status
     kc::storage
     kc::vault
     kc::updates
@@ -127,6 +129,15 @@ add_test(
       -DKC_EXE=$<TARGET_FILE:kc>
       -DKC_TEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/cli-review-project
       -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/kc_review_test.cmake
+)
+
+add_test(
+  NAME kc_cli_status
+  COMMAND
+    ${CMAKE_COMMAND}
+      -DKC_EXE=$<TARGET_FILE:kc>
+      -DKC_TEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/cli-status-project
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/kc_status_test.cmake
 )
 
 add_test(

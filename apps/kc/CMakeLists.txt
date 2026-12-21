@@ -10,6 +10,7 @@ target_link_libraries(
     kc::import
     kc::review
     kc::search
+    kc::status
     kc::storage
     kc::vault
     kc_project_options

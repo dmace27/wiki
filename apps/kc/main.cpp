@@ -6,6 +6,8 @@
 #include "kc/import/source_importer.hpp"
 #include "kc/review/review_service.hpp"
 #include "kc/search/search_index.hpp"
+#include "kc/status/doctor.hpp"
+#include "kc/status/project_status.hpp"
 #include "kc/storage/project_initializer.hpp"
 #include "kc/vault/vault_writer.hpp"
 #include "kc/vault/preview.hpp"
@@ -731,6 +733,158 @@ void discover_project_if_unspecified(
   project = *discovered;
 }
 
+/// Machine-readable `kc status`: every count the human report shows.
+nlohmann::json status_success_json(const kc::status::ProjectStatus& status) {
+  auto sources = nlohmann::json::array();
+  for (const auto& source : status.sources) {
+    sources.push_back(
+        {{"source_id", source.source_id.value},
+         {"display_name", source.display_name},
+         {"source_kind", kc::domain::to_string(source.source_kind)},
+         {"handwritten", source.handwritten},
+         {"latest_version_id", source.latest_version_id.value},
+         {"original_filename", source.original_filename},
+         {"version_count", source.version_count},
+         {"extraction_status", source.extraction_status
+                                   ? nlohmann::json(*source.extraction_status)
+                                   : nlohmann::json(nullptr)},
+         {"pages", {{"total", source.page_count},
+                    {"ready", source.ready_pages},
+                    {"pending_review", source.pending_review_pages},
+                    {"failed", source.failed_pages}}}});
+  }
+  auto open = nlohmann::json::array();
+  for (const auto& proposal : status.open_proposals) {
+    open.push_back({{"proposal_id", proposal.proposal_id.value},
+                    {"status", kc::domain::to_string(proposal.status)},
+                    {"operation", kc::domain::to_string(proposal.operation)},
+                    {"title", proposal.title},
+                    {"created_at", proposal.created_at}});
+  }
+  auto articles = nlohmann::json::array();
+  for (const auto& article : status.articles) {
+    articles.push_back({{"article_id", article.article_id.value},
+                        {"title", article.title},
+                        {"vault_path", kc::domain::path_to_utf8(article.vault_path)},
+                        {"updated_at", article.updated_at}});
+  }
+  const auto& counts = status.proposals;
+  return {{"ok", true},
+          {"command", "status"},
+          {"result",
+           {{"project_root", kc::domain::path_to_utf8(status.project_root)},
+            {"vault_path", kc::domain::path_to_utf8(status.vault_path)},
+            {"sources", std::move(sources)},
+            {"proposals", {{"pending", counts.pending},
+                           {"approved", counts.approved},
+                           {"rejected", counts.rejected},
+                           {"applied", counts.applied},
+                           {"superseded", counts.superseded},
+                           {"open", std::move(open)}}},
+            {"articles", std::move(articles)},
+            {"recovery", {{"interrupted_operations", status.recovery.interrupted_operations},
+                          {"running_extractions", status.recovery.running_extractions}}}}}};
+}
+
+/// Suggest the one command that moves a source forward, if any.
+std::optional<std::string> source_next_step(const kc::status::SourceSummary& source) {
+  if (!source.extraction_status || source.page_count == 0U) {
+    return "kc extract " + source.source_id.value;
+  }
+  if (source.pending_review_pages != 0U) {
+    return "kc review extraction " + source.source_id.value + " --export-dir DIR";
+  }
+  return std::nullopt;
+}
+
+/// Human-readable `kc status`: sources first, since their IDs drive every
+/// other command, then proposals awaiting a decision, articles, and recovery.
+void print_status(const kc::status::ProjectStatus& status) {
+  std::cout << "Project " << kc::domain::path_to_utf8(status.project_root) << " (vault "
+            << kc::domain::path_to_utf8(status.vault_path) << ")\n";
+
+  std::cout << "\nSources (" << status.sources.size() << ")\n";
+  if (status.sources.empty()) std::cout << "  none; add one with: kc import FILE\n";
+  for (const auto& source : status.sources) {
+    std::cout << "  " << source.source_id.value << "  " << source.display_name << "  ["
+              << kc::domain::to_string(source.source_kind)
+              << (source.handwritten ? ", handwritten" : "");
+    if (source.version_count > 1U) std::cout << ", " << source.version_count << " versions";
+    std::cout << "]\n    ";
+    if (!source.extraction_status) {
+      std::cout << "not extracted";
+    } else {
+      std::cout << source.page_count << " page(s): " << source.ready_pages << " ready, "
+                << source.pending_review_pages << " pending review, " << source.failed_pages
+                << " failed";
+      if (*source.extraction_status != "completed") {
+        std::cout << " (last extraction " << *source.extraction_status << ")";
+      }
+    }
+    std::cout << '\n';
+    if (const auto next = source_next_step(source)) std::cout << "    next: " << *next << '\n';
+  }
+
+  const auto& counts = status.proposals;
+  std::cout << "\nProposals: " << counts.pending << " pending, " << counts.approved
+            << " approved, " << counts.applied << " applied, " << counts.rejected
+            << " rejected, " << counts.superseded << " superseded\n";
+  for (const auto& proposal : status.open_proposals) {
+    const bool approved = proposal.status == kc::domain::ProposalStatus::approved;
+    std::cout << "  " << proposal.proposal_id.value << "  "
+              << kc::domain::to_string(proposal.status) << "  "
+              << (proposal.operation == kc::domain::ProposalOperation::update_article ? "update"
+                                                                                       : "create")
+              << "  " << (proposal.title.empty() ? "(untitled)" : proposal.title)
+              << "\n    next: kc " << (approved ? "apply " : "proposal show ")
+              << proposal.proposal_id.value << '\n';
+  }
+
+  std::cout << "\nArticles (" << status.articles.size() << ")\n";
+  for (const auto& article : status.articles) {
+    std::cout << "  " << article.title << "  " << kc::domain::path_to_utf8(article.vault_path)
+              << '\n';
+  }
+
+  if (status.recovery.any()) {
+    std::cout << "\nRecovery: " << status.recovery.interrupted_operations
+              << " interrupted vault operation(s), " << status.recovery.running_extractions
+              << " extraction run(s) marked running\n    next: kc recover\n";
+  }
+}
+
+/// Machine-readable `kc doctor`. Failed checks keep the full result, like a
+/// failed import batch, so a script can see every check at once.
+nlohmann::json doctor_json(const kc::status::DoctorReport& report) {
+  auto checks = nlohmann::json::array();
+  for (const auto& check : report.checks) {
+    checks.push_back({{"name", check.name},
+                      {"outcome", kc::status::to_string(check.outcome)},
+                      {"detail", check.detail},
+                      {"hint", check.hint.empty() ? nlohmann::json(nullptr)
+                                                  : nlohmann::json(check.hint)}});
+  }
+  const bool ok = report.exit_code() == 0;
+  nlohmann::json document{{"ok", ok}, {"command", "doctor"},
+                          {"result", {{"checks", std::move(checks)}}}};
+  if (!ok) {
+    document["error"] = {{"code", "checks_failed"},
+                         {"message", "One or more checks failed; see result.checks."}};
+  }
+  return document;
+}
+
+/// Human-readable `kc doctor`: one aligned line per check, then its fix.
+void print_doctor(const kc::status::DoctorReport& report) {
+  for (const auto& check : report.checks) {
+    const auto outcome = kc::status::to_string(check.outcome);
+    std::cout << outcome << std::string(9U - std::min<std::size_t>(outcome.size(), 8U), ' ')
+              << check.name << std::string(17U - std::min<std::size_t>(check.name.size(), 16U), ' ')
+              << check.detail << '\n';
+    if (!check.hint.empty()) std::cout << std::string(26U, ' ') << "fix: " << check.hint << '\n';
+  }
+}
+
 }  // namespace
 
 int main(const int argc, char** argv) {
@@ -751,6 +905,13 @@ int main(const int argc, char** argv) {
   init->fallthrough();
   std::filesystem::path vault = "vault";
   init->add_option("--vault", vault, "Project-relative Obsidian vault path");
+
+  auto* doctor_command = app.add_subcommand(
+      "doctor", "Check configuration, state, PDF and OCR tools, the local model, and recovery");
+  doctor_command->fallthrough();
+  auto* status_command = app.add_subcommand(
+      "status", "List sources with page review counts, open proposals, and articles");
+  status_command->fallthrough();
 
   auto* import_command =
       app.add_subcommand("import", "Register sources and retain immutable project-local copies");
@@ -1020,6 +1181,71 @@ int main(const int argc, char** argv) {
         std::cerr << "kc init: unexpected error: " << error.what() << '\n';
       }
       return 6; // unexpected internal error
+    }
+  }
+
+  if (*doctor_command) {
+    try {
+      // Doctor runs even outside a project, so missing tools can be found
+      // before 'kc init'; the config check then reports the missing kc.json.
+      if (project_option->count() == 0U) {
+        project = find_project_root(std::filesystem::current_path())
+                      .value_or(std::filesystem::current_path());
+      }
+      const auto report = kc::status::run_doctor(
+          {.project_root = project, .migration_directory = migration_directory(argv[0])});
+      if (json_output) {
+        std::cout << doctor_json(report).dump() << '\n';
+      } else if (!quiet || report.exit_code() != 0) {
+        print_doctor(report);
+      }
+      return report.exit_code();
+    } catch (const std::exception& error) {
+      if (json_output) {
+        std::cout << error_json("doctor", "internal_error", error.what()).dump() << '\n';
+      } else {
+        std::cerr << "kc doctor: unexpected error: " << error.what() << '\n';
+      }
+      return 6;
+    }
+  }
+
+  if (*status_command) {
+    try {
+      if (project_option->count() == 0U) {
+        const auto discovered = find_project_root(std::filesystem::current_path());
+        if (!discovered) {
+          throw kc::status::StatusError(
+              kc::status::StatusErrorKind::invalid_project,
+              "no kc.json found in the current directory or its parents; run 'kc init' first");
+        }
+        project = *discovered;
+      }
+      const auto status = kc::status::read_project_status(project);
+      if (json_output) {
+        std::cout << status_success_json(status).dump() << '\n';
+      } else if (!quiet) {
+        print_status(status);
+      }
+      return 0;
+    } catch (const kc::status::StatusError& error) {
+      const bool invalid = error.kind() == kc::status::StatusErrorKind::invalid_project;
+      if (json_output) {
+        std::cout << error_json("status", invalid ? "invalid_project" : "state_error",
+                                error.what())
+                         .dump()
+                  << '\n';
+      } else {
+        std::cerr << "kc status: " << error.what() << '\n';
+      }
+      return invalid ? 2 : 6;
+    } catch (const std::exception& error) {
+      if (json_output) {
+        std::cout << error_json("status", "internal_error", error.what()).dump() << '\n';
+      } else {
+        std::cerr << "kc status: unexpected error: " << error.what() << '\n';
+      }
+      return 6;
     }
   }
 

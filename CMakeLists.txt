@@ -65,6 +65,7 @@ add_subdirectory(libs/compiler)
 add_subdirectory(libs/review)
 add_subdirectory(libs/vault)
 add_subdirectory(libs/search)
+add_subdirectory(libs/status)
 add_subdirectory(apps/kc)
 
 if(BUILD_TESTING)

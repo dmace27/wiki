@@ -12,7 +12,7 @@ The core pipeline works. Import, extract, review, compile, approve, apply, and
 search all ran end to end on real notes with the real local model. The
 deterministic suites passed in both the development and sanitizer builds.
 
-Three things blocked day-to-day use on your notes. The first two were fixed
+Three things blocked day-to-day use on your notes. All three were fixed
 after this report was first written:
 
 1. **Fixed: updating an article that already exists.** Every update compile
@@ -21,9 +21,9 @@ after this report was first written:
    `kc import --handwritten` turns on Apple Vision OCR and review for every
    page, and pages can be corrected in one batch. The OCR text itself still
    has as many errors as before.
-3. **The CLI gives you no way back into a project.** `kc status` and
-   `kc doctor` don't exist, and nothing lists your sources. You have to keep
-   source IDs yourself or query SQLite.
+3. **Fixed: the CLI gave you no way back into a project.** `kc status` now
+   lists every source with its ID and page review counts, and `kc doctor`
+   checks the tools and model the pipeline needs.
 
 Also, before you push again: **this GitHub repository is public and contains
 `ProbabilityGoodnotes.pdf` (your personal notes) and `introToProbability.pdf`
@@ -83,10 +83,10 @@ UniMERNet reached 9/35 exact formulas in the benchmark, but it isn't
 connected to extraction yet. Formulas remain the weakest area, at 77.5% token
 edit rate for Vision.
 
-**4. Add `kc status` and a source list.** Both are already promised in
-`docs/CLI_CONTRACT.md`. Together they should show each source and its ID, its
-extracted, pending-review, and failed page counts, pending proposals, and
-applied articles.
+**4. Add `kc status` and a source list. Done.** `kc status` lists each source
+and ID with ready, pending-review, and failed counts for the current pages of
+its latest version, plus open proposals, articles, pending recovery, and the
+next command to run. It is read-only and does not run recovery.
 
 ### P1: quality problems found in generated articles
 
@@ -128,8 +128,9 @@ empty".
     still resolves migrations from `argv[0]`, then falls back to the source
     tree. An installed `kc` run through `PATH` on another machine can't find
     its migrations.
-13. Add `kc doctor` to check Poppler, the OCR provider, Ollama and the
-    configured model, and pending recovery work.
+13. **Done:** `kc doctor` checks the config, paths, SQLite integrity and
+    schema version, Poppler, the OCR and handwriting engines, the Ollama
+    model, and pending recovery, with a fix for each problem.
 14. Each article copies the whole source PDF into `vault/_sources/` under a
     cryptic ID name, which is 22 MB for the Goodnotes file. Consider readable
     names, and document the disk use.
@@ -150,7 +151,9 @@ KC="$PWD/build/dev/apps/kc/kc"
 
 mkdir ~/kc-notes && cd ~/kc-notes && $KC init --vault vault
 
-$KC --json import --handwritten "My Notes.pdf"   # save the src_... ID somewhere
+$KC doctor                      # confirm Poppler, OCR, and Ollama are ready
+$KC import --handwritten "My Notes.pdf"
+$KC status                      # lists source IDs and the next step for each
 $KC extract SRC_ID      # exits 4 if a page, such as a blank cover, has no text
 $KC review extraction SRC_ID --export-dir my-notes-review
 # fix each page-NNNN.txt beside its image; submit as often as you like

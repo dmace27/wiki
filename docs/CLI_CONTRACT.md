@@ -16,8 +16,8 @@ Every command accepts:
 | Command | Arguments | Behavior |
 | --- | --- | --- |
 | `kc init` | `--vault PATH` | Create config, state directory, database, and initial migration. |
-| `kc doctor` | none | Check config, writable paths, SQLite, Poppler, OCR, and configured local model. |
-| `kc status` | none | Show source, page, proposal, and article counts plus pending work. |
+| `kc doctor` | none | Check config, writable paths, SQLite and schema version, Poppler, OCR engines, the configured local model, and pending recovery. |
+| `kc status` | none | List each source and ID with its ready, pending-review, and failed page counts, then open proposals, articles, and pending recovery. |
 | `kc import` | `FILE... [--source SOURCE_ID] [--handwritten]` | Create new logical sources, or explicitly revise one source with exactly one file; retain immutable bytes. |
 | `kc extract` | `SOURCE_ID [--force] [--require-review \| --review-page N ...] [--ocr-all \| --ocr-page N ...]` | Extract PDF pages with optional page-level review and OCR overrides. |
 | `kc review extraction` | `SOURCE_ID [--page N] [--text TEXT \| --text-file PATH \| --accept \| --draft-out PATH] [--preview] [--expect-text-sha256 SHA256] [--open-image]` | Inspect current image/text/status; export a draft, preview a correction's diff, accept unchanged, or correct text. Cited corrections retain old identities. Every option except listing requires `--page`. |
@@ -101,6 +101,32 @@ stderr, including when `--quiet` suppresses successful output.
 
 [Source identity rules](SOURCE_IDENTITY.md) document renames, revisions,
 activation, shared files, and complete batch examples.
+
+## Project status and health checks
+
+`kc status` is read-only and never runs recovery. For each active source it
+reports the latest version only: the current page identities of that version,
+counted as `ready` (compile may cite them), `pending_review` (the same rule
+compile uses, so flagged native pages count), and `failed`. A new revision with
+no extraction shows `extraction_status: null` and zero pages. Human output
+prints the next command for sources that need extraction or review, and for
+each pending (`kc proposal show`) or approved (`kc apply`) proposal. JSON
+`result` holds `sources`, `proposals` (counts by state plus `open`), `articles`,
+and `recovery` (`interrupted_operations`, `running_extractions`). It exits 2
+outside a project and 6 if the state database cannot be read.
+
+`kc doctor` runs every check in order, and one failure never hides later
+checks: `config`, `paths`, `sqlite`, `schema`, `poppler`, `ocr`,
+`handwriting_ocr`, `model`, and `recovery`. Each has an `outcome` (`ok`,
+`warning`, `failed`, or `skipped`), a `detail`, and a `hint` with the fix, or
+`null`. Outside a project, `config` fails, the state checks are skipped, and the
+tool checks use the default settings. The model check asks Ollama's `/api/show`
+for the configured model with a 5 s timeout, without loading it. Interrupted
+work is a warning, because the next state-changing command recovers it. The
+exit code is the highest failure: 2 for project problems (configuration,
+paths, schema version), 4 for external tools or the model, and 6 for an
+unreadable database. When any check fails, JSON includes both `result.checks`
+and an `error` with code `checks_failed`.
 
 ## Output and exit behavior
 

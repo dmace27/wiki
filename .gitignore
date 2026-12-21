@@ -23,3 +23,6 @@ page-*.txt
 corrected-page*.txt
 # The one public document: the pinned formula benchmark source.
 !/docs/formula_benchmarking/handwritten.pdf
+
+# Python bytecode from running the benchmark scripts and tests.
+__pycache__/
