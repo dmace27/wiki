@@ -341,4 +341,4 @@ These failures occurred while operating or instrumenting the trial.
 4. Expand to typed scans, mixed PDFs, and Markdown from unrelated subjects
    before measuring semester-sized workload, recovery, and usefulness. The
    other release tasks in the finish plan are tracked separately from the
-   observed failures in this pilot. [Finish plan](../finish.md).
+   observed failures in this pilot. [Current status](../STATUS.md).

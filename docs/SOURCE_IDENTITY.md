@@ -1,6 +1,6 @@
 # Logical source identity and revisions
 
-Task 2 in `finish.md`, implemented October 12, 2026. These rules apply to
+Task 2 of the former release plan, implemented October 12, 2026. These rules apply to
 Markdown, TXT, and PDF inputs. Identity belongs to a portable `source_id`,
 independent of the original absolute path, basename, or content hash.
 

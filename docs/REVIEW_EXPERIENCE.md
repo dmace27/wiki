@@ -267,6 +267,6 @@ The loopback test requires permission to bind its local socket in a sandbox.
 On October 13, 2026, development and ASan/UBSan (warnings-as-errors) suites
 each passed **146/146 tests**. Development, sanitized, and release builds passed,
 as did both standalone CLI smoke tests against the release executable. Task 8
-of `finish.md` records these final results and completed conditions.
+of the former release plan (Git history) records these final results and completed conditions.
 These are deterministic correctness tests, not real OCR/model quality or
 interactive Obsidian measurements. No other finish task is completed here.

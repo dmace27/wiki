@@ -8,7 +8,7 @@ relevant document and explain the migration.
 | --- | --- |
 | [Architecture](ARCHITECTURE.md) | System boundaries, stack, project layout, and safety rules. |
 | [Development baseline](DEVELOPMENT_BASELINE.md) | Persistent dependency bootstrap, selected target/tool versions, and clean preset verification. |
-| [Implementation plan](MVP_IMPLEMENTATION_PLAN.md) | Task order, ownership, dependencies, and acceptance criteria. |
+| [Project status](../STATUS.md) | Latest end-to-end test results and the prioritized remaining work. |
 | [CLI contract](CLI_CONTRACT.md) | Command names, arguments, output conventions, and MVP workflow. |
 | [Strict JSON contracts](JSON_CONTRACTS.md) | Integer-token bounds, authoritative schemas, meaningful sections, and Task 5 verification. |
 | [Data contracts](DATA_CONTRACTS.md) | IDs, JSON schemas, citation validation, and Markdown rendering format. |

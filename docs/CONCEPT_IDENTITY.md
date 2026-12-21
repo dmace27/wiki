@@ -1,6 +1,6 @@
 # Concept identity and portable titles
 
-Implemented October 12, 2026 for task 3 in `finish.md`.
+Implemented October 12, 2026 for task 3 of the former release plan.
 
 ## Identity and display
 
@@ -160,7 +160,7 @@ ctest --preset sanitized
 cmake --build --preset release --parallel 4
 ```
 
-Final measured results are recorded in task 3's completion entry in `finish.md`.
+Final measured results are recorded in task 3's completion entry in the former release plan (Git history).
 Local configure/build/test logs are under ignored `.cache/task-3/`. All model
 journeys use deterministic injected responses; no real-model quality or other
 finish-plan task is implied by these identity tests.

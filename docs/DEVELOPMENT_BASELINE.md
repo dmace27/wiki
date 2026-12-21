@@ -1,6 +1,6 @@
 # Reproducible development baseline
 
-Verified October 12, 2026 for Task 1 in `finish.md`, starting from repository
+Verified October 12, 2026 for Task 1 of the former release plan, starting from repository
 revision `34b3557` plus the Task 1 build/documentation changes.
 
 ## Selected target and tools

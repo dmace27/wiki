@@ -177,6 +177,6 @@ the temporary loopback server to run that optional check.
 
 On October 12, 2026, development and ASan/UBSan (warnings-as-errors) suites
 each passed **130/130 tests**. The release build and release CLI smoke passed.
-Task 7 of `finish.md` records completion. These tests are offline
+Task 7 of the former release plan (now in Git history) recorded completion. These tests are offline
 and deterministic; real-model quality and interactive Obsidian evaluation
 remain later finish tasks.
