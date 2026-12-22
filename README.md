@@ -5,6 +5,10 @@ subject into a personal, source-grounded Obsidian knowledge base. The MVP uses
 one trustworthy, repeatable loop to compile any requested concept into a cited,
 reviewable article.
 
+**New here?** [Your first project](docs/FIRST_PROJECT.md) takes you from
+install to a first article in Obsidian. The rest of this README explains each
+step in depth.
+
 ## Foundation build
 
 The project uses C++23, CMake, Ninja, and vcpkg manifest mode. The supported
@@ -14,7 +18,7 @@ before being advertised as supported.
 
 | Tool | Requirement | Verified version |
 | --- | --- | --- |
-| Compiler / standard library | Apple Clang 21 with matching Xcode Command Line Tools; C++23 | Apple Clang 21.0.0 (`clang-2100.1.1.101`) |
+| Compiler / standard library | Apple Clang 21 with matching Xcode Command Line Tools; C++23 | Apple Clang 21.0.0 (`clang-2100.4.1.1`) on macOS 27.2.1 |
 | CMake | 3.25 or newer (preset schema 6 and `--fresh`) | 4.4.0 |
 | Ninja | 1.11 or newer | 1.13.2 |
 | Git | 2.x; required by vcpkg versioned manifests | See the [baseline verification](docs/DEVELOPMENT_BASELINE.md) |
@@ -134,7 +138,8 @@ dependency ordering, not duplicate object definitions. Prefer the verified
 CMake version for a warning-free build.
 
 See [the dated clean-build evidence](docs/DEVELOPMENT_BASELINE.md) for dependency
-versions, test results, and the release smoke check.
+versions, test results, and the release smoke check. [CI and releases](docs/RELEASING.md)
+describes the GitHub Actions workflow.
 
 ### Keep personal files out of Git
 
