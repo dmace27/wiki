@@ -10,6 +10,7 @@
 #include "kc/search/search_index.hpp"
 #include "kc/status/doctor.hpp"
 #include "kc/status/project_status.hpp"
+#include "kc/storage/migration_location.hpp"
 #include "kc/storage/project_initializer.hpp"
 #include "kc/vault/vault_writer.hpp"
 #include "kc/vault/preview.hpp"
@@ -30,15 +31,13 @@
 
 namespace {
 
-/// Locate SQL migrations beside an installed executable, with the source tree
-/// as a development-build fallback.
-std::filesystem::path migration_directory(const char* executable) {
-  const auto executable_path = std::filesystem::absolute(executable).lexically_normal();
-  const auto installed = executable_path.parent_path().parent_path() / KC_INSTALL_MIGRATIONS_SUBDIR;
-  if (std::filesystem::is_directory(installed)) {
-    return installed;
-  }
-  return KC_SOURCE_MIGRATIONS_DIR;
+/// Locate SQL migrations for this executable: `share/kc/migrations` beside an
+/// installed `bin/kc` (found even when `kc` runs through PATH or a symlink), or
+/// the source tree's `migrations/` for a development build.
+std::filesystem::path migration_directory(const char* argv0) {
+  return kc::storage::resolve_migration_directory(
+      kc::storage::running_executable_path(argv0), KC_MIGRATIONS_FROM_BINDIR,
+      KC_SOURCE_MIGRATIONS_DIR);
 }
 
 /// Build the stable machine-readable response for a successful `kc init`.
@@ -933,7 +932,7 @@ int main(const int argc, char** argv) {
   // Define the command-line interface before parsing so CLI11 can generate help
   // and validate required subcommands consistently.
   CLI::App app{"Compile personal learning sources into a source-grounded knowledge base", "kc"};
-  app.set_version_flag("--version", "kc 0.1.0");
+  app.set_version_flag("--version", "kc " KC_VERSION);
   app.require_subcommand(1);
 
   std::filesystem::path project = std::filesystem::current_path();
@@ -1198,8 +1197,9 @@ int main(const int argc, char** argv) {
   try {
     app.parse(argc, argv);
   } catch (const CLI::ParseError& error) {
-    app.exit(error);
-    return 2;
+    // CLI11 reports --help and --version as "errors" with exit code 0: print
+    // them and succeed. Every real parse error maps to the contract's exit 2.
+    return app.exit(error) == 0 ? 0 : 2;
   }
 
   if (*init) {

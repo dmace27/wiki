@@ -184,7 +184,7 @@ StateFacts check_state(Report& report, const detail::LoadedProject& project,
       report.warn("schema", CheckCategory::project,
                   "schema version " + std::to_string(applied) +
                       "; this build's migrations were not found to compare",
-                  "reinstall kc so its migrations are next to the executable");
+                  "reinstall kc with 'cmake --install' so share/kc/migrations sits beside its bin directory");
     } else if (applied < *expected) {
       report.fail("schema", CheckCategory::project,
                   "schema version " + std::to_string(applied) + " is older than " +

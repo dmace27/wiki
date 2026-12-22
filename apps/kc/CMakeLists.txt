@@ -18,11 +18,19 @@ target_link_libraries(
 )
 
 # Embed development and installation migration locations in the executable.
+# The installed location is stored relative to the bin directory (normally
+# "../share/kc/migrations"), so `cmake --install --prefix DIR` works for any DIR.
+file(
+  RELATIVE_PATH KC_MIGRATIONS_FROM_BINDIR
+  "/prefix/${CMAKE_INSTALL_BINDIR}"
+  "/prefix/${CMAKE_INSTALL_DATADIR}/kc/migrations"
+)
 target_compile_definitions(
   kc
   PRIVATE
     KC_SOURCE_MIGRATIONS_DIR="${PROJECT_SOURCE_DIR}/migrations"
-    KC_INSTALL_MIGRATIONS_SUBDIR="${CMAKE_INSTALL_DATADIR}/kc/migrations"
+    KC_MIGRATIONS_FROM_BINDIR="${KC_MIGRATIONS_FROM_BINDIR}"
+    KC_VERSION="${PROJECT_VERSION}"
 )
 
 install(TARGETS kc RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
