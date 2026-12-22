@@ -1,4 +1,5 @@
 #include "kc/vault/rendering.hpp"
+#include "kc/domain/concept.hpp"
 #include "kc/domain/markdown.hpp"
 #include "kc/domain/path.hpp"
 #include "kc/domain/text.hpp"
@@ -163,12 +164,62 @@ std::vector<std::string> article_aliases(const std::string& content,
 
 namespace {
 
+/// Turns the first mention of each related concept in generated prose into a
+/// wiki link. Links come only from the proposal's own related concepts, so the
+/// rendering stays a pure function of approved content: applying another
+/// article never changes this article's preview.
+class InlineLinker {
+ public:
+  explicit InlineLinker(const domain::ArticleProposal &proposal) {
+    std::unordered_set<std::string> seen{domain::concept_identity_key(proposal.article.title)};
+    for (const auto &related : proposal.related_concepts) {
+      if (seen.insert(domain::concept_identity_key(related.title)).second) {
+        titles_.push_back(related.title);
+      }
+    }
+    // Longer titles first, so "Conditional Probability" wins over "Probability".
+    std::ranges::stable_sort(titles_, [](const auto &left, const auto &right) {
+      return left.size() > right.size();
+    });
+  }
+
+  /// markdown_inline(text), with links for concepts not yet linked.
+  std::string render(const std::string &text) {
+    std::vector<std::string> pending;
+    for (const auto &title : titles_) {
+      if (!linked_.contains(title)) pending.push_back(title);
+    }
+    auto rendered = domain::markdown_inline_linked(text, pending);
+    for (const auto index : rendered.linked) linked_.insert(pending[index]);
+    return std::move(rendered.markdown);
+  }
+
+ private:
+  std::vector<std::string> titles_;
+  std::unordered_set<std::string> linked_;
+};
+
+void render_related_list(std::ostringstream &output,
+                         const domain::ArticleProposal &proposal) {
+  for (const auto &related : proposal.related_concepts) {
+    output << "- [[" << related.title << "]]";
+    if (!related.reason.empty()) {
+      output << " — " << domain::markdown_inline(related.reason);
+    }
+    output << citation_references(related.citations) << "\n";
+  }
+  if (!proposal.related_concepts.empty()) {
+    output << '\n';
+  }
+}
+
 /// Proposal text uses the readable inline policy (math and emphasis allowed);
 /// titles and source labels stay strictly literal.
 std::string render_managed_content(const domain::ArticleProposal &proposal,
                                    const CitationState &citations) {
   std::ostringstream output;
   bool rendered_related_section = false;
+  InlineLinker linker(proposal);
 
   for (const auto &section : proposal.sections) {
     output << "## " << domain::markdown_inline(section.heading) << "\n\n";
@@ -176,34 +227,20 @@ std::string render_managed_content(const domain::ArticleProposal &proposal,
       if (block.kind == domain::BlockKind::bullet) {
         output << "- ";
       }
-      output << domain::markdown_inline(block.text) << citation_references(block.citations) << "\n\n";
+      output << linker.render(block.text) << citation_references(block.citations) << "\n\n";
     }
 
     if (section.key == domain::SectionKey::related_concepts) {
       rendered_related_section = true;
-      for (const auto &related : proposal.related_concepts) {
-        output << "- [[" << related.title << "]]";
-        if (!related.reason.empty()) {
-          output << " — " << domain::markdown_inline(related.reason);
-        }
-        output << citation_references(related.citations) << "\n";
-      }
-      if (!proposal.related_concepts.empty()) {
-        output << '\n';
-      }
+      render_related_list(output, proposal);
     }
   }
 
-  if (!rendered_related_section) {
+  // Without a model-written related section, list links under a heading of
+  // their own. With no related concepts, write no heading at all.
+  if (!rendered_related_section && !proposal.related_concepts.empty()) {
     output << "## Related concepts\n\n";
-    for (const auto &related : proposal.related_concepts) {
-      output << "- [[" << related.title << "]]";
-      if (!related.reason.empty()) {
-        output << " — " << domain::markdown_inline(related.reason);
-      }
-      output << citation_references(related.citations) << "\n";
-    }
-    output << '\n';
+    render_related_list(output, proposal);
   }
 
   output << "## Sources\n\n";

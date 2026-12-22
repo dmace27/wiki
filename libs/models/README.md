@@ -14,7 +14,8 @@ write callback. Provider implementations therefore cannot write vault files.
 `ModelRunner` is the surrounding application service. It:
 
 1. reads the selected provider, base URL, model, and timeout from `kc.json`;
-2. builds the versioned `concept-v4` prompt for the requested concept;
+2. builds the versioned `concept-v5` prompt for the requested concept,
+   including the titles and aliases of known articles it may link to;
 3. hashes the complete canonical request without persisting prompt/evidence;
 4. invokes the provider;
 5. sets the requested `article_id` on updates, restores LaTeX commands that a

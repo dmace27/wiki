@@ -324,6 +324,30 @@ LanguageModelRequest build_concept_prompt(
   }
   user_prompt += "Target:\n" + target.dump(2) + "\n\n";
   user_prompt += "Evidence excerpts:\n" + evidence.dump() + "\n\n";
+
+  // Known articles let the model link to pages that exist (or are awaiting
+  // review) by their exact titles. The compiler canonicalizes near-misses and
+  // adds articles named in cited quotes afterwards; see concept_links.hpp.
+  auto known = nlohmann::json::array();
+  for (const auto& concept_entry : request.known_concepts) {
+    nlohmann::json entry{{"title", concept_entry.title}};
+    if (!concept_entry.aliases.empty()) {
+      entry["aliases"] = concept_entry.aliases;
+    }
+    known.push_back(std::move(entry));
+  }
+  user_prompt += "Known articles:\n" + known.dump() + "\n\n";
+  user_prompt +=
+      "Use related_concepts to link this article to other concepts. List each "
+      "other concept that the evidence connects to the target, such as one it "
+      "builds on, generalizes, or is often confused with. When a known article "
+      "fits, use its exact title, not an alias. You may also name a concept "
+      "that has no article yet; use the short title its own article would "
+      "have. Give a one-sentence reason and cite the excerpts that show the "
+      "connection. Do not list the target itself. If the evidence connects to "
+      "no other concept, return an empty related_concepts array. A "
+      "related_concepts section is optional; when present, the writer puts the "
+      "links below its prose.\n\n";
   user_prompt +=
       "For each block and related concept, put the integer IDs of the "
       "supporting excerpts in its citations array. Choose the smallest set of "

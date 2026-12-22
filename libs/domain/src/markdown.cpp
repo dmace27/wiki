@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <ranges>
 #include <regex>
 #include <set>
 #include <stdexcept>
@@ -335,17 +336,57 @@ std::size_t script_tag_length(const std::string_view text, const std::size_t ope
   return 0U;
 }
 
+/// A wiki link that replaces folded text [begin, end) with `markdown`.
+struct PlannedLink {
+  std::size_t begin{0};
+  std::size_t end{0};
+  std::string markdown;
+};
+
+/// How render_inline treats each folded byte, recorded for link planning:
+/// plain top-level prose, plain content of emphasis pair N (N > 0), or markup
+/// that must stay intact (math, script tags, emphasis markers, `\$`).
+constexpr int markup_zone = -1;
+
 /// Shared renderer. Readable mode also writes validated math, emphasis pairs,
-/// and converted script tags; literal mode escapes them as text.
-std::string render_inline(const std::string_view source, const bool readable) {
+/// and converted script tags; literal mode escapes them as text. `links`
+/// (sorted, nonoverlapping, in plain prose) are written in place of their text.
+/// `zones`, when given, receives the classification above for each byte.
+std::string render_inline(const std::string_view source, const bool readable,
+                          const std::vector<PlannedLink>* links = nullptr,
+                          std::vector<int>* zones = nullptr) {
   const auto text = inline_text(source);
   std::string output;
   output.reserve(text.size() + text.size() / 8U);
+  if (zones != nullptr) {
+    zones->assign(text.size(), 0);
+  }
+  const auto mark = [&](const std::size_t begin, const std::size_t end, const int zone) {
+    if (zones != nullptr) {
+      std::fill(zones->begin() + static_cast<std::ptrdiff_t>(begin),
+                zones->begin() + static_cast<std::ptrdiff_t>(end), zone);
+    }
+  };
+  std::size_t next_link = 0;
+  // Writes the link that starts at `index`, if any, and returns its end.
+  const auto link_at = [&](const std::size_t index) -> std::size_t {
+    if (links == nullptr || next_link >= links->size() || (*links)[next_link].begin != index) {
+      return 0U;
+    }
+    output += (*links)[next_link].markdown;
+    return (*links)[next_link++].end;
+  };
   PlainEscaper plain(text);
+  int emphasis_pairs = 0;
   for (std::size_t index = 0; index < text.size();) {
+    if (const auto end = link_at(index); end > 0U) {
+      index = end;
+      continue;
+    }
     const auto character = text[index];
     if (readable && character == '\\' && at(text, index + 1U) == '$') {
       output += "\\$";  // The model's spelling of a literal dollar sign.
+      mark(index, index + 2U, markup_zone);
       index += 2U;
       continue;
     }
@@ -354,6 +395,7 @@ std::string render_inline(const std::string_view source, const bool readable) {
         const auto span = text.substr(index, length);
         check_math(span.substr(1U, length - 2U));
         output.append(span);
+        mark(index, index + length, markup_zone);
         index += length;
         continue;
       }
@@ -361,9 +403,13 @@ std::string render_inline(const std::string_view source, const bool readable) {
     if (readable && character == '*') {
       if (const auto length = emphasis_length(text, index); length > 0U) {
         const auto run = text[index + 1U] == '*' ? 2U : 1U;
+        mark(index, index + run, markup_zone);
+        mark(index + run, index + length - run, ++emphasis_pairs);
+        mark(index + length - run, index + length, markup_zone);
         output.append(run, '*');
         for (auto inner = index + run; inner < index + length - run;) {
-          inner = plain.append(output, inner);
+          const auto end = link_at(inner);
+          inner = end > 0U ? end : plain.append(output, inner);
         }
         output.append(run, '*');
         index += length;
@@ -374,6 +420,7 @@ std::string render_inline(const std::string_view source, const bool readable) {
       std::string math;
       if (const auto length = script_tag_length(text, index, math); length > 0U) {
         output += math;
+        mark(index, index + length, markup_zone);
         index += length;
         continue;
       }
@@ -381,6 +428,31 @@ std::string render_inline(const std::string_view source, const bool readable) {
     index = plain.append(output, index);
   }
   return output;
+}
+
+/// Characters that may sit directly before or after a linked mention without
+/// changing how the neighbouring Markdown is read. A `*` is either an emphasis
+/// marker around the link or a literal that PlainEscaper escapes.
+bool link_boundary(const std::string_view text, const std::size_t begin, const std::size_t end) {
+  constexpr std::string_view opening = " (*\"'";
+  constexpr std::string_view closing = " .,;:!?)*\"'";
+  const auto before_text = text.substr(0, begin);
+  const auto after_text = text.substr(end);
+  const bool before_ok = before_text.empty() || opening.contains(before_text.back()) ||
+                         before_text.ends_with("\u201c") || before_text.ends_with("\u2018");
+  const bool after_ok = after_text.empty() || closing.contains(after_text.front()) ||
+                        after_text.starts_with("\u201d") || after_text.starts_with("\u2019");
+  return before_ok && after_ok;
+}
+
+/// Display text is written inside `[[...|...]]` unescaped, so it may hold only
+/// the title's words and harmless separators.
+bool plain_display_text(const std::string_view shown) {
+  return std::ranges::all_of(shown, [](const char character) {
+    const auto byte = static_cast<unsigned char>(character);
+    return byte >= 0x80U || ascii_alnum(character) ||
+           std::string_view(" '-.,()/+").contains(character);
+  });
 }
 
 void check_text(ValidationResult& result, const std::string& path,
@@ -471,6 +543,64 @@ std::string markdown_literal(const std::string_view text) {
 
 std::string markdown_inline(const std::string_view text) {
   return render_inline(text, true);
+}
+
+LinkedMarkdown markdown_inline_linked(const std::string_view text,
+                                      const std::vector<std::string>& titles) {
+  const auto folded = inline_text(text);
+  std::vector<int> zones;
+  static_cast<void>(render_inline(folded, true, nullptr, &zones));
+  // Words that PlainEscaper treats as URLs or email addresses stay whole.
+  for (std::size_t start = 0; start < folded.size();) {
+    const auto space = folded.find(' ', start);
+    const auto end = space == std::string::npos ? folded.size() : space;
+    const auto word = std::string_view(folded).substr(start, end - start);
+    if (word.find("://") != std::string_view::npos || word.find('@') != std::string_view::npos ||
+        std::ranges::any_of(std::views::iota(std::size_t{0}, word.size()), [&](const auto index) {
+          return starts_with_ignoring_case(word, index, "www.");
+        })) {
+      std::fill(zones.begin() + static_cast<std::ptrdiff_t>(start),
+                zones.begin() + static_cast<std::ptrdiff_t>(end), markup_zone);
+    }
+    start = end + 1U;
+  }
+
+  LinkedMarkdown result;
+  std::vector<PlannedLink> links;
+  for (std::size_t title_index = 0; title_index < titles.size(); ++title_index) {
+    const auto& title = titles[title_index];
+    for (std::size_t from = 0; from < folded.size();) {
+      auto span = find_lexical_phrase(std::string_view(folded).substr(from), title);
+      if (!span) {
+        break;
+      }
+      const auto begin = span->begin + from;
+      const auto end = span->end + from;
+      from = end;
+      const auto zone = zones[begin];
+      const bool one_zone =
+          zone != markup_zone &&
+          std::all_of(zones.begin() + static_cast<std::ptrdiff_t>(begin),
+                      zones.begin() + static_cast<std::ptrdiff_t>(end),
+                      [&](const int other) { return other == zone; });
+      const bool overlaps = std::ranges::any_of(links, [&](const PlannedLink& link) {
+        return begin < link.end && link.begin < end;
+      });
+      const auto shown = std::string_view(folded).substr(begin, end - begin);
+      if (!one_zone || overlaps || !link_boundary(folded, begin, end) ||
+          !plain_display_text(shown)) {
+        continue;
+      }
+      links.push_back({begin, end,
+                       "[[" + (shown == title ? title : title + "|" + std::string(shown)) + "]]"});
+      result.linked.push_back(title_index);
+      break;
+    }
+  }
+  std::ranges::sort(links, {}, &PlannedLink::begin);
+  std::ranges::sort(result.linked);
+  result.markdown = render_inline(folded, true, &links);
+  return result;
 }
 
 std::string searchable_text(const std::string_view article) {

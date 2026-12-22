@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <memory>
 #include <stdexcept>
+#include <vector>
 
 namespace kc::domain {
 namespace {
@@ -223,6 +224,75 @@ std::string normalize_lexical_text(const std::string_view text) {
     space = !output.empty();
   });
   return output;
+}
+
+std::optional<TextSpan> find_lexical_phrase(const std::string_view text,
+                                            const std::string_view phrase) {
+  std::vector<std::string> wanted;
+  {
+    const auto normalized = normalize_lexical_text(phrase);
+    for (std::size_t start = 0; start < normalized.size();) {
+      const auto space = normalized.find(' ', start);
+      const auto end = space == std::string::npos ? normalized.size() : space;
+      wanted.push_back(normalized.substr(start, end - start));
+      start = end + 1;
+    }
+  }
+  if (wanted.empty()) {
+    return std::nullopt;
+  }
+
+  // Split the original text into the same words normalize_lexical_text
+  // produces, remembering where each one came from.
+  struct Word {
+    std::string folded;
+    TextSpan span;
+  };
+  std::vector<Word> words;
+  std::size_t offset = 0;
+  std::optional<std::size_t> word_start;
+  const auto finish_word = [&] {
+    if (word_start) {
+      words.push_back({unicode_normalize(text.substr(*word_start, offset - *word_start), true),
+                       {*word_start, offset}});
+      word_start.reset();
+    }
+  };
+  visit_unicode(text, [&](const auto scalar, const auto bytes) {
+    const auto category = utf8proc_category(scalar);
+    if (category >= UTF8PROC_CATEGORY_LU && category <= UTF8PROC_CATEGORY_NO) {
+      if (!word_start) {
+        word_start = offset;
+      }
+    } else {
+      finish_word();
+      std::string_view symbol;
+      switch (scalar) {
+        case '+': symbol = "plus"; break;
+        case '#': symbol = "sharp"; break;
+        case '&': symbol = "and"; break;
+        case '@': symbol = "at"; break;
+        default: break;
+      }
+      if (!symbol.empty()) {
+        words.push_back({std::string(symbol), {offset, offset + bytes.size()}});
+      }
+    }
+    offset += bytes.size();
+  });
+  finish_word();
+
+  for (std::size_t first = 0; first + wanted.size() <= words.size(); ++first) {
+    bool matched = true;
+    for (std::size_t index = 0; index < wanted.size() && matched; ++index) {
+      matched = words[first + index].folded == wanted[index];
+    }
+    if (matched) {
+      return TextSpan{words[first].span.begin,
+                      words[first + wanted.size() - 1].span.end};
+    }
+  }
+  return std::nullopt;
 }
 
 }  // namespace kc::domain

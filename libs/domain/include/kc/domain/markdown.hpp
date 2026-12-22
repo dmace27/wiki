@@ -4,6 +4,7 @@
 
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace kc::domain {
 
@@ -31,6 +32,26 @@ namespace kc::domain {
 /// std::invalid_argument for unsafe Unicode or math that could emit links,
 /// HTML, resource requests, or macro definitions.
 [[nodiscard]] std::string markdown_inline(std::string_view text);
+
+/// markdown_inline output with wiki links, plus which titles were linked.
+struct LinkedMarkdown {
+  std::string markdown;
+  /// Indices into the `titles` argument that received a link, ascending.
+  std::vector<std::size_t> linked;
+};
+
+/// Render `text` like markdown_inline and turn the first suitable mention of
+/// each title into `[[Title]]`, or `[[Title|shown text]]` when the wording
+/// differs. Mentions are found with find_lexical_phrase, so case and
+/// punctuation between words do not matter. A mention is suitable only in
+/// plain prose: never inside math, a converted script tag, an emphasis marker,
+/// or a URL-like word, never across an emphasis boundary, and only between
+/// spaces, brackets, quotes, or sentence punctuation. Titles are tried in the
+/// given order and links never overlap, so callers pass longer titles first.
+/// Without links the output equals markdown_inline(text). Throws like
+/// markdown_inline.
+[[nodiscard]] LinkedMarkdown markdown_inline_linked(std::string_view text,
+                                                    const std::vector<std::string>& titles);
 
 /// Readable text of a Markdown article for the search index: no frontmatter,
 /// HTML comments, footnote references or definitions, block markers, link

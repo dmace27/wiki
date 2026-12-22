@@ -8,6 +8,7 @@
 #include "kc/domain/concept.hpp"
 #include "kc/domain/json.hpp"
 #include "kc/import/sha256.hpp"
+#include "kc/models/concept_links.hpp"
 #include "kc/models/model_runner.hpp"
 #include "kc/models/proposal_validator.hpp"
 #include "kc/storage/database.hpp"
@@ -591,7 +592,9 @@ class Compiler::Impl {
         .article_id = target.article_id,
         .concept_slug = target.slug,
         .pages = std::move(pages),
-        .additive_update = base.has_value() && !options.regenerate};
+        .additive_update = base.has_value() && !options.regenerate,
+        .known_concepts = {}};
+    request.known_concepts = load_known_concepts(target.title, request.pages);
     models::ModelRunResult model_result;
     try {
       model_result = model_runner_->generate_concept(request);
@@ -621,6 +624,12 @@ class Compiler::Impl {
           first_issue(validation.issues,
                       "proposal failed compiler validation"));
     }
+
+    // Link titles deterministically before reconciling: canonicalize known
+    // titles, drop self-links, and add known articles named in cited quotes.
+    models::link_known_concepts(
+        proposal, request,
+        base ? base->proposal.related_concepts : std::vector<domain::RelatedConcept>{});
 
     // Validate model additions against only newly selected evidence first.
     // Reconcile deterministically afterward: the model cannot remove old claims
@@ -710,6 +719,79 @@ class Compiler::Impl {
       result.insert(source_id.value);
     }
     return result;
+  }
+
+  /// Applied articles and concepts awaiting review that a new article may link
+  /// to, excluding the target. Concepts named in the selected evidence come
+  /// first, then the rest by title, up to max_known_concepts so a large vault
+  /// cannot crowd the evidence out of the prompt.
+  [[nodiscard]] std::vector<models::KnownConcept> load_known_concepts(
+      const std::string& target_title,
+      const std::vector<domain::ExtractedPage>& pages) const {
+    constexpr std::size_t max_known_concepts = 200;
+    std::vector<models::KnownConcept> known;
+    std::unordered_set<std::string> seen{domain::concept_identity_key(target_title)};
+    const auto add = [&](std::string title, std::vector<std::string> aliases) {
+      try {
+        if (seen.insert(domain::concept_identity_key(title)).second) {
+          known.push_back({std::move(title), std::move(aliases)});
+        }
+      } catch (const std::invalid_argument&) {
+        // A malformed legacy title cannot be linked; it is reported elsewhere.
+      }
+    };
+    try {
+      storage::Database database(state_path());
+      // Aliases are indexed newline-separated from the article's frontmatter.
+      Statement articles(database.native_handle(),
+          "SELECT a.title, COALESCE(f.aliases, '') FROM articles a "
+          "LEFT JOIN article_fts f ON f.article_id = a.article_id ORDER BY a.title");
+      while (articles.step() == SQLITE_ROW) {
+        std::vector<std::string> aliases;
+        std::istringstream lines(articles.text(1));
+        for (std::string alias; std::getline(lines, alias);) {
+          if (!alias.empty()) aliases.push_back(std::move(alias));
+        }
+        add(articles.text(0), std::move(aliases));
+      }
+      // Pending and approved creates will become articles with these titles,
+      // so compiling several new concepts links them to each other.
+      Statement proposals(database.native_handle(),
+          "SELECT payload_json FROM proposals WHERE operation = 'create_article' "
+          "AND status IN ('pending', 'approved') ORDER BY created_at, proposal_id");
+      while (proposals.step() == SQLITE_ROW) {
+        const auto payload = nlohmann::json::parse(proposals.text(0), nullptr, false);
+        if (!payload.is_object() || !payload.contains("article") ||
+            !payload["article"].is_object() || !payload["article"].contains("title") ||
+            !payload["article"]["title"].is_string()) {
+          continue;  // Invalid stored proposals are rejected by review/apply.
+        }
+        std::vector<std::string> aliases;
+        if (const auto& article = payload["article"];
+            article.contains("aliases") && article["aliases"].is_array()) {
+          for (const auto& alias : article["aliases"]) {
+            if (alias.is_string()) aliases.push_back(alias.get<std::string>());
+          }
+        }
+        add(payload["article"]["title"].get<std::string>(), std::move(aliases));
+      }
+    } catch (const storage::StorageError& error) {
+      throw CompilerError(CompilerErrorKind::state_error,
+                          "could not read known articles: " + std::string(error.what()));
+    }
+
+    std::string evidence;
+    for (const auto& page : pages) evidence += normalize_match_text(page.text) + " ";
+    const auto mentioned = [&](const models::KnownConcept& concept_entry) {
+      const auto named = [&](const std::string& name) {
+        const auto normalized = normalize_match_text(name);
+        return !normalized.empty() && contains_phrase(evidence, normalized);
+      };
+      return named(concept_entry.title) || std::ranges::any_of(concept_entry.aliases, named);
+    };
+    std::ranges::stable_partition(known, mentioned);
+    if (known.size() > max_known_concepts) known.resize(max_known_concepts);
+    return known;
   }
 
   [[nodiscard]] storage::ConceptTarget find_article_target(

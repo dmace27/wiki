@@ -324,6 +324,19 @@ writing. Model text renders as readable literal text with validated inline
 Headings, relationships, and reserved markers are validated before proposals
 enter review. See [Markdown metadata and rendering](MARKDOWN_METADATA.md).
 
+## Links between articles
+
+`kc compile` gives the model the titles and aliases of applied articles and of
+pending or approved new concepts, and asks it to choose related concepts with
+reasons and citations. Before the proposal is stored, the compiler resolves
+near-miss titles to the exact known title, removes self-links, merges
+duplicates, and adds known concepts named in a cited quote. Related concepts
+render as a `[[Title]]` list, and the first mention of each in the generated
+prose becomes a link. A related concept without an article is an unresolved
+link that resolves when that concept is compiled. An article with no related
+concepts has no "Related concepts" heading. See
+[Links between articles](CONCEPT_IDENTITY.md#links-between-articles).
+
 ## Accumulated updates
 
 Updates deterministically retain approved blocks, relationships, and historical
