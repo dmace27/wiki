@@ -8,7 +8,9 @@ enforces the review boundary: `approve` changes proposal state only, while
 An application:
 
 - resolves every cited page to its immutable retained source and copies that
-  source under the configured vault `_sources` directory;
+  source under the configured vault `_sources` directory, once per distinct
+  set of bytes, with a readable name such as `Notes (3f9a12bc0d4e).pdf`
+  (`source_copies.hpp`; existing legacy `SRC-VER.pdf` copies keep their name);
 - renders proposal blocks, `[[Related Concepts]]`, and page-linked footnotes;
 - creates a new article or replaces only the configured `kc:managed` region;
 - refuses malformed/missing markers and untracked file collisions unless the
@@ -40,6 +42,15 @@ validation rejects unsafe headings, relationships, Unicode, and ownership
 markers before review/approval. Model prose is escaped literal text; only the
 writer creates links/footnotes. Final metadata and ownership checks run before
 source copies, backups, or article writes.
+
+## Vault maintenance
+
+`VaultMaintenance` (`maintenance.hpp`) backs `kc vault check`, a read-only
+report of missing, moved, or duplicated articles, changed frontmatter or managed
+sections, stale search entries, broken source copies, and source-copy disk use,
+and `kc vault reindex`, which rebuilds search from the current files and records
+articles moved inside the vault. Neither writes Markdown or source files. See
+[source copies and vault maintenance](../../docs/VAULT_MAINTENANCE.md).
 
 ## Accumulated updates
 

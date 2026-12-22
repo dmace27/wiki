@@ -1,0 +1,121 @@
+# Build and test kc on every push and pull request.
+#
+# The CTest suite is hermetic: Ollama, Poppler, and Tesseract are replaced by
+# injected fake HTTP clients and command runners. The Apple Vision test checks
+# only language validation and never recognizes an image. No test reads
+# private notes. CI therefore runs the full suite unchanged, with nothing
+# skipped. The formula benchmark and real-notebook runs stay manual (see
+# docs/benchmarks/FORMULA_OCR.md and AGENTS.md).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    # Linux is not yet a verified target (docs/DEVELOPMENT_BASELINE.md).
+    # Its job reports problems without failing the workflow until it has
+    # passed once and been promoted.
+    continue-on-error: ${{ matrix.experimental }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS arm64 (dev + sanitized)
+            os: macos-26
+            experimental: false
+          - name: Linux x64 (dev + sanitized, experimental)
+            os: ubuntu-24.04
+            experimental: true
+    env:
+      VCPKG_DISABLE_METRICS: "1"
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install build tools (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ninja
+
+      - name: Install build tools (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build pkg-config
+          # GCC 14 has the most complete C++23 library on this image.
+          echo "CC=gcc-14" >> "$GITHUB_ENV"
+          echo "CXX=g++-14" >> "$GITHUB_ENV"
+
+      - name: Record toolchain
+        id: toolchain
+        run: |
+          "${CXX:-c++}" --version
+          cmake --version
+          ninja --version
+          git --version
+          # Part of the cache key: dependency binaries depend on the compiler.
+          echo "compiler=$("${CXX:-c++}" --version | head -1 | tr -c 'A-Za-z0-9.' '-')" >> "$GITHUB_OUTPUT"
+
+      # vcpkg writes built dependency packages to a plain directory that
+      # actions/cache saves between runs, so most runs skip rebuilding them.
+      - name: Set vcpkg paths
+        run: |
+          echo "VCPKG_ROOT=$HOME/.local/share/knowledge-compiler/vcpkg" >> "$GITHUB_ENV"
+          echo "VCPKG_ARCHIVES=$HOME/.cache/kc-vcpkg-archives" >> "$GITHUB_ENV"
+          echo "VCPKG_BINARY_SOURCES=clear;files,$HOME/.cache/kc-vcpkg-archives,readwrite" >> "$GITHUB_ENV"
+
+      # The vcpkg checkout must match vcpkg.json's builtin-baseline, as in the
+      # README. Reading it from the manifest keeps CI from drifting.
+      - name: Check out vcpkg at the manifest baseline
+        run: |
+          baseline="$(jq -r '."builtin-baseline"' vcpkg.json)"
+          echo "vcpkg baseline: $baseline"
+          mkdir -p "$(dirname "$VCPKG_ROOT")" "$VCPKG_ARCHIVES"
+          git clone https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT"
+          git -C "$VCPKG_ROOT" checkout --detach "$baseline"
+          "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
+
+      - name: Restore vcpkg binary cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.VCPKG_ARCHIVES }}
+          key: vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.compiler }}-${{ hashFiles('vcpkg.json') }}
+          restore-keys: |
+            vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.compiler }}-
+
+      # Both presets share one dependency installation in
+      # $VCPKG_ROOT/installed-kc, so the second configure installs nothing.
+      - name: Configure dev
+        run: cmake --preset dev
+      - name: Build dev
+        run: cmake --build --preset dev
+      - name: Test dev
+        run: ctest --preset dev
+
+      - name: Configure sanitized
+        run: cmake --preset sanitized
+      - name: Build sanitized
+        run: cmake --build --preset sanitized
+      - name: Test sanitized
+        run: ctest --preset sanitized
+
+      - name: Upload vcpkg logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vcpkg-logs-${{ runner.os }}
+          path: |
+            ${{ env.VCPKG_ROOT }}/buildtrees/**/*.log
+            build/*/vcpkg-manifest-install.log
+          if-no-files-found: ignore

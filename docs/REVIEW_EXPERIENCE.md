@@ -114,8 +114,9 @@ A rejected/superseded/applied proposal remains available for historical
 inspection, but its preview is not approvable. Malformed payloads, unsafe paths,
 invalid YAML/markers, changed bases, corrupt/missing sources/images, unreviewed
 cited pages, mismatched normalized citations, and stale captured evidence are
-reported before approval. The renderer continues the literal Markdown policy
-from task 4; model/source text cannot supply its own footnotes or ownership.
+reported before approval, as is unsafe inline math. The renderer follows the
+[Markdown content policy](MARKDOWN_METADATA.md#generated-content-policy);
+model/source text cannot supply its own footnotes or ownership.
 
 ## Inspect, open, accept, and correct extraction text
 
@@ -263,8 +264,13 @@ The terminal prints the count for each new page, and JSON lists the lines.
 - To check a folder from an earlier version, run `--suggest-dir` on it again.
   Pages that already have a suggestion do not use the model.
 
-- The default model is `qwen3.8:27b`. Choose another vision model with
-  `--suggest-model NAME`. The compile model in `kc.json` is not used.
+- The model is `providers.llm.ollama.vision_model` in `kc.json`, by default
+  `qwen3.8:27b`. `--suggest-model NAME` overrides it for one run. The compile
+  model (`providers.llm.ollama.model`) is not used. `kc doctor` warns when the
+  vision model is not pulled.
+- `kc status` follows this folder: after `--export-dir` it prints the
+  `--suggest-dir` command for a handwritten source, then the `--submit-dir`
+  command, and `kc compile` once every page is submitted.
 - Pages run one at a time, and each result is saved when it finishes. Run the
   command again after an interruption or failure to fill in missing pages.
 - Reviewed pages, drafts you edited, and existing suggestions are skipped.

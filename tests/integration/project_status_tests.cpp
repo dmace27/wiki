@@ -1,6 +1,7 @@
 #include "kc/domain/id.hpp"
 #include "kc/extraction/extractor.hpp"
 #include "kc/import/source_importer.hpp"
+#include "kc/review/review_service.hpp"
 #include "kc/status/doctor.hpp"
 #include "kc/status/project_status.hpp"
 #include "kc/storage/database.hpp"
@@ -85,7 +86,8 @@ class FakeCommandRunner final : public kc::extraction::CommandRunner {
   int status_;
 };
 
-/// Answers with a fixed status, or throws as a stopped server would.
+/// Answers with a fixed status, or throws as a stopped server would. Models
+/// listed in `missing` answer 404, as Ollama does for a model not pulled.
 class FakeHttpClient final : public kc::models::HttpClient {
  public:
   explicit FakeHttpClient(long status, bool unreachable = false)
@@ -94,8 +96,19 @@ class FakeHttpClient final : public kc::models::HttpClient {
       const kc::models::HttpRequest& request) override {
     requests.push_back(request);
     if (unreachable_) throw kc::models::HttpError("connection refused");
+    const auto model = nlohmann::json::parse(request.json_body).at("model").get<std::string>();
+    if (std::ranges::find(missing, model) != missing.end()) return {404, "{}"};
     return {status_, "{}"};
   }
+  /// Model names this request body asked about, in order.
+  [[nodiscard]] std::vector<std::string> asked_models() const {
+    std::vector<std::string> models;
+    for (const auto& request : requests) {
+      models.push_back(nlohmann::json::parse(request.json_body).at("model").get<std::string>());
+    }
+    return models;
+  }
+  std::vector<std::string> missing;
   std::vector<kc::models::HttpRequest> requests;
 
  private:
@@ -151,6 +164,65 @@ TEST_CASE("status counts review state from current pages of the latest version o
   CHECK_FALSE(source.extraction_status.has_value());
   CHECK(source.page_count == 0U);
   CHECK(source.pending_review_pages == 0U);
+}
+
+TEST_CASE("status names the next review step from the exported folder's state") {
+  kc::test::TemporaryDirectory temporary;
+  const auto root = initialized_project(temporary);
+  const auto notes = root / "incoming" / "notes.txt";
+  write_file(notes, "A Markov chain has the Markov property.\n");
+  const auto imported = kc::source_import::SourceImporter(root).import_file(notes);
+  const auto& source_id = imported.source.source_id;
+  static_cast<void>(kc::extraction::Extractor(root).extract(source_id));
+  const auto source = [&] {
+    const auto status = kc::status::read_project_status(root);
+    REQUIRE(status.sources.size() == 1U);
+    return status.sources.front();
+  };
+  const auto next = [&] { return kc::status::next_command(source()).value_or(""); };
+  CHECK(next() == "kc compile --concept \"TOPIC\" --source " + source_id.value);
+
+  {
+    // Hold the page for review, as a handwritten source does.
+    auto database = open_state(root);
+    database.execute("UPDATE source_pages SET require_review = 1");
+    database.execute("UPDATE sources SET handwritten = 1");
+  }
+  CHECK(next() == "kc review extraction " + source_id.value + " --export-dir DIR");
+  CHECK_FALSE(source().review_folder.has_value());
+
+  // After export, a handwritten source goes on to suggestions.
+  const auto folder = temporary.path() / "it's review";
+  kc::review::ReviewService reviewer(root);
+  REQUIRE(reviewer.export_pending_pages(source_id, folder).pages.size() == 1U);
+  const auto exported = source().review_folder;
+  REQUIRE(exported.has_value());
+  CHECK(exported->directory == std::filesystem::absolute(folder).lexically_normal());
+  CHECK(exported->pending_pages == 1U);
+  CHECK(exported->pages_without_suggestion == 1U);
+  // The path is quoted for a shell, apostrophe included.
+  const auto quoted = "'" + (std::filesystem::absolute(folder).lexically_normal().parent_path() /
+                             "it'\\''s review").string() + "'";
+  CHECK(next() == "kc review extraction " + source_id.value + " --suggest-dir " + quoted);
+
+  // Once each page has a suggestion, the next step is to submit.
+  auto manifest = kc::test::read_json(folder / "manifest.json");
+  manifest["pages"][0]["suggestion"] = {{"model", "fixture"}, {"text_sha256", "0"}};
+  write_file(folder / "manifest.json", manifest.dump(2));
+  write_file(folder / "page-0001.suggested.txt", "A Markov chain has the Markov property.\n");
+  CHECK(source().review_folder->pages_without_suggestion == 0U);
+  CHECK(next() == "kc review extraction " + source_id.value + " --submit-dir " + quoted);
+
+  // A folder that was removed is no longer offered.
+  const auto moved = temporary.path() / "moved";
+  std::filesystem::rename(folder, moved);
+  CHECK(next() == "kc review extraction " + source_id.value + " --export-dir DIR");
+  std::filesystem::rename(moved, folder);
+
+  // After submitting, nothing waits for review, so compile is next.
+  static_cast<void>(reviewer.submit_exported_pages(source_id, folder, true));
+  CHECK_FALSE(source().review_folder.has_value());
+  CHECK(next() == "kc compile --concept \"TOPIC\" --source " + source_id.value);
 }
 
 TEST_CASE("status lists open proposals by title and counts every proposal state") {
@@ -210,7 +282,7 @@ TEST_CASE("doctor passes every check when tools and the model are available") {
        .probes = {.commands = commands, .http = http}});
 
   for (const auto* name : {"config", "paths", "sqlite", "schema", "poppler", "ocr", "model",
-                           "recovery"}) {
+                           "vision_model", "recovery"}) {
     INFO(name);
     CHECK(find_check(report, name).outcome == kc::status::CheckOutcome::ok);
   }
@@ -218,9 +290,58 @@ TEST_CASE("doctor passes every check when tools and the model are available") {
   CHECK(find_check(report, "handwriting_ocr").outcome != kc::status::CheckOutcome::failed);
   CHECK(report.exit_code() == 0);
   CHECK(commands->programs == std::vector<std::string>{"pdftoppm", "pdftotext", "tesseract"});
-  REQUIRE(http->requests.size() == 1U);
+  REQUIRE(http->requests.size() == 2U);
   CHECK(http->requests.front().url == "http://127.0.0.1:11434/api/show");
-  CHECK(nlohmann::json::parse(http->requests.front().json_body).at("model") == "gemma3:12b");
+  // The compile model first, then the default suggestion model.
+  CHECK(http->asked_models() == std::vector<std::string>{"gemma3:12b", "qwen3.8:27b"});
+}
+
+TEST_CASE("doctor warns when the suggestion model is missing and reads it from kc.json") {
+  kc::test::TemporaryDirectory temporary;
+  const auto root = initialized_project(temporary);
+  const auto run = [&](const std::shared_ptr<FakeHttpClient>& http) {
+    return kc::status::run_doctor(
+        {.project_root = root, .migration_directory = KC_TEST_MIGRATIONS_DIR,
+         .probes = {.commands = std::make_shared<FakeCommandRunner>(0), .http = http}});
+  };
+
+  SECTION("default model not pulled") {
+    const auto http = std::make_shared<FakeHttpClient>(200);
+    http->missing = {"qwen3.8:27b"};
+    const auto report = run(http);
+    const auto& vision = find_check(report, "vision_model");
+    CHECK(vision.outcome == kc::status::CheckOutcome::warning);
+    CHECK(vision.detail.find("--suggest-dir") != std::string::npos);
+    CHECK(vision.hint ==
+          "run 'ollama pull qwen3.8:27b', or change providers.llm.ollama.vision_model");
+    // Suggestions are optional, so the pipeline still passes.
+    CHECK(find_check(report, "model").outcome == kc::status::CheckOutcome::ok);
+    CHECK(report.exit_code() == 0);
+  }
+
+  SECTION("configured model") {
+    auto config = kc::test::read_json(root / "kc.json");
+    // New projects record the default, so it is visible and easy to change.
+    CHECK(config.at("providers").at("llm").at("ollama").at("vision_model") == "qwen3.8:27b");
+    config["providers"]["llm"]["ollama"]["vision_model"] = "llava:13b";
+    write_file(root / "kc.json", config.dump(2));
+    const auto http = std::make_shared<FakeHttpClient>(200);
+    http->missing = {"llava:13b"};
+    const auto report = run(http);
+    CHECK(http->asked_models() == std::vector<std::string>{"gemma3:12b", "llava:13b"});
+    CHECK(find_check(report, "vision_model").hint.find("ollama pull llava:13b") !=
+          std::string::npos);
+  }
+
+  SECTION("project made before the key existed") {
+    auto config = kc::test::read_json(root / "kc.json");
+    config["providers"]["llm"]["ollama"].erase("vision_model");
+    write_file(root / "kc.json", config.dump(2));
+    const auto http = std::make_shared<FakeHttpClient>(200);
+    const auto report = run(http);
+    CHECK(find_check(report, "config").outcome == kc::status::CheckOutcome::ok);
+    CHECK(http->asked_models() == std::vector<std::string>{"gemma3:12b", "qwen3.8:27b"});
+  }
 }
 
 TEST_CASE("doctor reports missing tools and model with fixes and exits 4") {
@@ -252,6 +373,8 @@ TEST_CASE("doctor reports missing tools and model with fixes and exits 4") {
     const auto& model = find_check(report, "model");
     CHECK(model.outcome == kc::status::CheckOutcome::failed);
     CHECK(model.detail.find("could not reach Ollama") != std::string::npos);
+    // One timeout is enough; the vision model is not asked about as well.
+    CHECK(find_check(report, "vision_model").outcome == kc::status::CheckOutcome::skipped);
     CHECK(report.exit_code() == 4);
   }
 }

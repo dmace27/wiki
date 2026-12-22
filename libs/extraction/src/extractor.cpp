@@ -351,6 +351,16 @@ bool pages_are_cited(
   return statement.step() == SQLITE_ROW;
 }
 
+/// Whether one page identity is referenced by any proposal.
+bool page_is_cited(sqlite3* connection, const domain::PageId& page_id) {
+  Statement statement(
+      connection,
+      "SELECT 1 WHERE EXISTS (SELECT 1 FROM proposal_citations WHERE page_id = ?1) "
+      "OR EXISTS (SELECT 1 FROM proposal_evidence WHERE page_id = ?1)");
+  statement.bind_text(1, page_id.value);
+  return statement.step() == SQLITE_ROW;
+}
+
 std::map<std::uint32_t, domain::PageId> page_ids_by_number(
     const std::vector<domain::ExtractedPage>& pages) {
   std::map<std::uint32_t, domain::PageId> result;
@@ -407,6 +417,42 @@ bool has_visible_text(const std::string_view text) {
   return std::ranges::any_of(text, [](const char character) {
     return !std::isspace(static_cast<unsigned char>(character));
   });
+}
+
+/// Read a `failed` page's image with OCR and set its text, status, and method.
+/// Normal extraction and `--retry-failed` share this decision: any visible OCR
+/// text wins, and only when OCR fails or finds none does the blank check run.
+/// Returns a diagnostic when the page stays failed.
+std::optional<std::string> read_page_with_ocr(domain::ExtractedPage& page,
+                                              const std::filesystem::path& image,
+                                              OcrProvider& ocr_provider) {
+  page.extraction_method = domain::ExtractionMethod::ocr;
+  std::string failure;
+  try {
+    auto ocr = ocr_provider.recognize(image);
+    if (!domain::is_valid_source_text(ocr.text)) {
+      throw ExtractionError(ExtractionErrorKind::adapter_error,
+                            "OCR text must be UTF-8 without embedded NULs");
+    }
+    if (!ocr.succeeded) {
+      failure = std::move(ocr.error_message);
+    } else if (has_visible_text(ocr.text)) {
+      page.text = std::move(ocr.text);
+      page.text_status = domain::TextStatus::ocr_unreviewed;
+      return std::nullopt;
+    }
+  } catch (const AdapterError&) {
+    // Adapter exceptions can contain paths. Keep the failure local to the
+    // page and retain its image for correction or retry.
+  }
+  // Finding no text is only a failure if the page has something on it.
+  if (is_blank_page(image)) {
+    page.text.clear();
+    page.text_status = domain::TextStatus::blank;
+    return std::nullopt;
+  }
+  return "Page " + std::to_string(page.page_number) + " (" + std::string(ocr_provider.name()) +
+         "): " + (failure.empty() ? "no usable OCR text" : failure);
 }
 
 void insert_run(sqlite3* connection, const domain::RunId& run_id,
@@ -819,34 +865,8 @@ ExtractionResult Extractor::extract(
           page.text_status = domain::TextStatus::native;
           page.extraction_method = domain::ExtractionMethod::native;
         } else {
-          page.extraction_method = domain::ExtractionMethod::ocr;
-          std::string failure;
-          try {
-            auto ocr = ocr_provider.recognize(rendered.image_path);
-            if (!domain::is_valid_source_text(ocr.text)) {
-              throw ExtractionError(ExtractionErrorKind::adapter_error,
-                                    "OCR text must be UTF-8 without embedded NULs");
-            }
-            if (!ocr.succeeded) {
-              failure = std::move(ocr.error_message);
-            } else if (has_visible_text(ocr.text)) {
-              page.text = std::move(ocr.text);
-              page.text_status = domain::TextStatus::ocr_unreviewed;
-            }
-          } catch (const AdapterError&) {
-            // Adapter exceptions can contain paths. Keep the failure local to
-            // the page and retain its image for correction or retry.
-          }
-          // Finding no text is only a failure if the page has something on it.
-          if (page.text_status == domain::TextStatus::failed &&
-              is_blank_page(rendered.image_path)) {
-            page.text_status = domain::TextStatus::blank;
-          }
-          if (page.text_status == domain::TextStatus::failed && ocr_error.empty()) {
-            ocr_error = "Page " + std::to_string(page.page_number) + " (" +
-                        std::string(ocr_provider.name()) + "): " +
-                        (failure.empty() ? "no usable OCR text" : failure);
-          }
+          const auto failure = read_page_with_ocr(page, rendered.image_path, ocr_provider);
+          if (failure && ocr_error.empty()) ocr_error = *failure;
         }
         pages.push_back(std::move(page));
       }
@@ -884,6 +904,120 @@ ExtractionResult Extractor::extract(
     throw ExtractionError(
         ExtractionErrorKind::state_error,
         "unexpected extraction failure: " + std::string(error.what()));
+  }
+}
+
+ExtractionResult Extractor::retry_failed_pages(const domain::SourceId& source_id) {
+  static_cast<void>(read_config(project_root_));
+  storage::Database database(checked_state_path(project_root_, config_));
+  if (database.scalar_integer(
+          "SELECT COUNT(*) FROM schema_migrations WHERE version = 11") != 1) {
+    throw ExtractionError(ExtractionErrorKind::invalid_project,
+                          "project state needs a newer schema; run 'kc init' first");
+  }
+  database.execute("BEGIN;");
+  const auto source = find_latest_source_version(database.native_handle(), source_id);
+  std::vector<domain::ExtractedPage> pages;
+  std::string expected_snapshot;
+  try {
+    // Verifies every image hash, so OCR below reads exactly what was rendered.
+    pages = read_existing_pages(database.native_handle(), source.version_id, project_root_,
+                                config_, true);
+    expected_snapshot = page_snapshot(database.native_handle(), source.version_id);
+    database.execute("COMMIT;");
+  } catch (const std::exception& error) {
+    database.execute("ROLLBACK;");
+    throw ExtractionError(ExtractionErrorKind::invalid_state, error.what());
+  }
+  if (pages.empty()) {
+    throw ExtractionError(ExtractionErrorKind::invalid_state,
+                          "source is not extracted yet; run 'kc extract " + source_id.value + "'");
+  }
+  if (source.handwritten &&
+      std::ranges::any_of(pages, [](const auto& page) { return !page.force_ocr; })) {
+    throw ExtractionError(ExtractionErrorKind::invalid_state,
+                          "source was marked handwritten after extraction; use --force to run "
+                          "OCR on every page (this resets reviewed pages)");
+  }
+  const auto failed_before = count_failed(pages);
+  if (failed_before == 0U) {
+    return {.source_id = source.source_id,
+            .source_version_id = source.version_id,
+            .pages = std::move(pages),
+            .reused = true};
+  }
+  if (source.handwritten && !handwriting_provider_) {
+    throw ExtractionError(ExtractionErrorKind::adapter_error,
+                          "handwritten sources need Apple Vision OCR (macOS 13 or later)");
+  }
+  auto& ocr_provider = source.handwritten ? *handwriting_provider_ : *ocr_provider_;
+
+  const auto run_id = domain::generate_run_id();
+  storage::ExtractionLease run_lease(project_root_ / config_.paths.cache, run_id.value);
+  insert_run(database.native_handle(), run_id, source,
+             source.kind == domain::SourceKind::pdf ? pdf_adapter_->name()
+                                                    : std::string_view("plain-text"),
+             std::optional<std::string_view>(ocr_provider.name()));
+  try {
+    std::string ocr_error;
+    std::vector<std::size_t> changed;
+    for (std::size_t index = 0; index < pages.size(); ++index) {
+      auto& page = pages[index];
+      // A text page has no image to read again; it stays failed.
+      if (page.text_status != domain::TextStatus::failed || !page.image_path) continue;
+      const auto image = project_root_ / *page.image_path;
+      if (const auto failure = read_page_with_ocr(page, image, ocr_provider)) {
+        if (ocr_error.empty()) ocr_error = *failure;
+        continue;
+      }
+      changed.push_back(index);
+    }
+
+    const auto failed_after = count_failed(pages);
+    database.execute("BEGIN IMMEDIATE;");
+    try {
+      if (page_snapshot(database.native_handle(), source.version_id) != expected_snapshot) {
+        throw ExtractionError(ExtractionErrorKind::invalid_state,
+                              "page evidence changed during extraction; retry");
+      }
+      for (const auto index : changed) {
+        // Failed pages are never compiled, so none should be cited. If one
+        // is, keep its history and let a forced extraction make a new page.
+        if (page_is_cited(database.native_handle(), pages[index].page_id)) {
+          throw ExtractionError(ExtractionErrorKind::invalid_state,
+                                "a failed page is cited by a proposal; use --force instead");
+        }
+        // Same identity and image; the update raises evidence_revision.
+        upsert_page(database.native_handle(), pages[index], project_root_);
+      }
+      update_run(database.native_handle(), run_id, failed_after != 0U,
+                 failed_after == 0U ? std::string{}
+                                    : "OCR failed or produced unusable text for " +
+                                          std::to_string(failed_after) + " page(s). " +
+                                          ocr_error);
+      database.execute("COMMIT;");
+    } catch (...) {
+      try {
+        database.execute("ROLLBACK;");
+      } catch (...) {
+        // Preserve the original error.
+      }
+      throw;
+    }
+    return {.source_id = source.source_id,
+            .source_version_id = source.version_id,
+            .run_id = run_id,
+            .pages = std::move(pages),
+            .failed_pages = failed_after,
+            .ocr_error = std::move(ocr_error),
+            .retried_pages = failed_before};
+  } catch (const ExtractionError&) {
+    mark_run_failed(database, run_id, "failed-page recheck failed");
+    throw;
+  } catch (const std::exception& error) {
+    mark_run_failed(database, run_id, "unexpected extraction failure");
+    throw ExtractionError(ExtractionErrorKind::state_error,
+                          "unexpected extraction failure: " + std::string(error.what()));
   }
 }
 

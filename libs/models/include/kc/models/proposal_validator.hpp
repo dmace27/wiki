@@ -7,6 +7,13 @@
 
 namespace kc::models {
 
+/// A concept that already has an article, or a proposal awaiting review, which
+/// the new article may link to. Aliases come from the article's frontmatter.
+struct KnownConcept {
+  std::string title;
+  std::vector<std::string> aliases;
+};
+
 /// Evidence and target identity supplied to the generic concept model prompt.
 struct ProposalGenerationRequest {
   std::string concept_title;
@@ -18,6 +25,9 @@ struct ProposalGenerationRequest {
   std::vector<domain::ExtractedPage> pages;
   /// Additions are reconciled with approved content after model validation.
   bool additive_update{false};
+  /// Other concepts the model may choose as related concepts. Excludes the
+  /// target itself. See docs/CONCEPT_IDENTITY.md, "Links between articles".
+  std::vector<KnownConcept> known_concepts;
 };
 
 /// Semantic checks that require both model output and its evidence pages.

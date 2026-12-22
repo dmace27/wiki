@@ -1,6 +1,7 @@
 # The import library owns hashing, immutable file retention, and source
 # registration in project state.
 add_library(kc_import STATIC
+  src/pdf_producer.cpp
   src/sha256.cpp
   src/source_importer.cpp
 )

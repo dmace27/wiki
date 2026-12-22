@@ -116,6 +116,7 @@
       }
     },
     "related_concepts": {
+      "description": "Other concepts this article links to. Prefer exact titles of known articles; a title without an article becomes an unresolved link.",
       "type": "array",
       "items": {
         "type": "object",

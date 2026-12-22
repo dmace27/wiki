@@ -131,7 +131,7 @@ TEST_CASE("Ollama settings, schema prompt, and completed runs are audited") {
   CHECK(database.scalar_text("SELECT model FROM model_runs") ==
         "fixture-gemma:1b");
   CHECK(database.scalar_text("SELECT prompt_version FROM model_runs") ==
-        "concept-v3");
+        "concept-v5");
   CHECK(database.scalar_text("SELECT status FROM model_runs") == "completed");
   CHECK(database.scalar_text("SELECT request_sha256 FROM model_runs").size() ==
         64);
@@ -233,6 +233,33 @@ TEST_CASE("evidence IDs repeated in prose are removed without touching other bra
   kc::storage::Database database(initialized.state_path);
   CHECK(nlohmann::json::parse(database.scalar_text("SELECT response_json FROM model_runs")) ==
         nlohmann::json(*result.proposal));
+}
+
+TEST_CASE("LaTeX commands swallowed by single-backslash JSON escapes are restored") {
+  kc::test::TemporaryDirectory temporary;
+  const auto root = temporary.path() / "project";
+  static_cast<void>(kc::storage::initialize_project(init_options(root)));
+
+  struct Case { std::string text, expected; };
+  const auto example = GENERATE(
+      // What the model meant as \frac, \binom, \theta, \neq, and \right.
+      Case{"So $P = \frac{1}{2}$ and $\binom{n}{k}$.",
+           "So $P = \\frac{1}{2}$ and $\\binom{n}{k}$."},
+      Case{"Angle $\theta \neq \right)$ here.", "Angle $\\theta \\neq \\right)$ here."},
+      // Outside math, tabs and line breaks stay whitespace.
+      Case{"First line.\nSecond line.", "First line.\nSecond line."},
+      Case{"Costs \\$5.\tThen $x$.", "Costs \\$5.\tThen $x$."});
+  CAPTURE(example.text);
+
+  auto draft = valid_proposal();
+  draft["sections"][0]["blocks"][0]["text"] = example.text;
+  auto http = std::make_shared<RecordingHttpClient>();
+  http->next_response = ollama_envelope(draft.dump());
+  kc::models::ModelRunner runner(root, http);
+  const auto result = runner.generate_concept(generation_request());
+
+  REQUIRE(result.proposal);
+  CHECK(result.proposal->sections.front().blocks.front().text == example.expected);
 }
 
 TEST_CASE("invalid JSON is redacted and cannot create a proposal") {

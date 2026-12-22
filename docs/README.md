@@ -6,8 +6,10 @@ relevant document and explain the migration.
 
 | Document | Use it for |
 | --- | --- |
+| [Your first project](FIRST_PROJECT.md) | Step-by-step path from install to a first article in Obsidian. Start here as a new user. |
 | [Architecture](ARCHITECTURE.md) | System boundaries, stack, project layout, and safety rules. |
 | [Development baseline](DEVELOPMENT_BASELINE.md) | Persistent dependency bootstrap, selected target/tool versions, and clean preset verification. |
+| [CI and releases](RELEASING.md) | GitHub Actions jobs, why the test suite needs no models, and why there are no packaged releases. |
 | [Project status](../STATUS.md) | Latest end-to-end test results and the prioritized remaining work. |
 | [CLI contract](CLI_CONTRACT.md) | Command names, arguments, output conventions, and MVP workflow. |
 | [Strict JSON contracts](JSON_CONTRACTS.md) | Integer-token bounds, authoritative schemas, meaningful sections, and Task 5 verification. |
@@ -19,6 +21,7 @@ relevant document and explain the migration.
 | [Accumulated knowledge](ACCUMULATED_KNOWLEDGE.md) | Additive updates, explicit regeneration, base revisions, and Task 7 verification. |
 | [Review experience](REVIEW_EXPERIENCE.md) | Exact rendered previews, approval tokens, OCR acceptance/opening, and Task 8 verification. |
 | [Apply recovery](APPLY_RECOVERY.md) | Durable journals, crash reconciliation, external editor protection, history/restore, and Task 9 verification. |
+| [Source copies and vault maintenance](VAULT_MAINTENANCE.md) | Readable source-copy names, disk use, `kc vault check`, and `kc vault reindex`. |
 | [State database](STATE_DATABASE.md) | SQLite design, migration rules, and initial DDL. |
 | [Task 3 verification](TASK_3_VERIFICATION.md) | Automated end-to-end evidence and manual OCR/Obsidian test record. |
 

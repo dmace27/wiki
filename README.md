@@ -5,6 +5,10 @@ subject into a personal, source-grounded Obsidian knowledge base. The MVP uses
 one trustworthy, repeatable loop to compile any requested concept into a cited,
 reviewable article.
 
+**New here?** [Your first project](docs/FIRST_PROJECT.md) takes you from
+install to a first article in Obsidian. The rest of this README explains each
+step in depth.
+
 ## Foundation build
 
 The project uses C++23, CMake, Ninja, and vcpkg manifest mode. The supported
@@ -14,7 +18,7 @@ before being advertised as supported.
 
 | Tool | Requirement | Verified version |
 | --- | --- | --- |
-| Compiler / standard library | Apple Clang 21 with matching Xcode Command Line Tools; C++23 | Apple Clang 21.0.0 (`clang-2100.1.1.101`) |
+| Compiler / standard library | Apple Clang 21 with matching Xcode Command Line Tools; C++23 | Apple Clang 21.0.0 (`clang-2100.4.1.1`) on macOS 27.2.1 |
 | CMake | 3.25 or newer (preset schema 6 and `--fresh`) | 4.4.0 |
 | Ninja | 1.11 or newer | 1.13.2 |
 | Git | 2.x; required by vcpkg versioned manifests | See the [baseline verification](docs/DEVELOPMENT_BASELINE.md) |
@@ -77,6 +81,36 @@ cmake --fresh --preset release
 cmake --build --preset release --parallel 4
 ```
 
+### Install `kc`
+
+The tool prints follow-up commands, such as `next:` hints and the exact
+`kc proposal approve ... --preview TOKEN` line, that start with a bare `kc`.
+Install it once so you can copy them as printed. The supported install puts
+the binary in `~/.local/bin` and its database migrations in
+`~/.local/share/kc/migrations`:
+
+```bash
+cmake --fresh --preset release
+cmake --build --preset release --parallel 4
+cmake --install build/release --prefix "$HOME/.local"
+export PATH="$HOME/.local/bin:$PATH"   # add to ~/.zshrc if it isn't there yet
+kc --version
+```
+
+An installed `kc` finds its migrations relative to its own binary
+(`<prefix>/bin/kc` → `<prefix>/share/kc/migrations`), even when it runs through
+PATH or a symlink, so it doesn't need this checkout. Any `--prefix` works.
+Rerun the three build and install commands after pulling changes, then run
+`kc init` in existing projects to apply new migrations. To uninstall, remove
+the files listed in `build/release/install_manifest.txt`.
+
+While developing, you can instead link the dev build, which then uses this
+checkout's `migrations/` directory and picks up every rebuild:
+
+```bash
+mkdir -p ~/.local/bin && ln -sf "$PWD/build/dev/apps/kc/kc" ~/.local/bin/kc
+```
+
 `release` intentionally disables test targets; test results come from `dev` and
 `sanitized`. All presets select the native triplet (`arm64-osx` on the supported
 host); an explicit triplet override requires a fresh configuration and matching
@@ -104,7 +138,8 @@ dependency ordering, not duplicate object definitions. Prefer the verified
 CMake version for a warning-free build.
 
 See [the dated clean-build evidence](docs/DEVELOPMENT_BASELINE.md) for dependency
-versions, test results, and the release smoke check.
+versions, test results, and the release smoke check. [CI and releases](docs/RELEASING.md)
+describes the GitHub Actions workflow.
 
 ### Keep personal files out of Git
 
@@ -131,7 +166,7 @@ publish a document on purpose, add a `!/path/to/file` exception to `.gitignore`.
 Initialize a project without starting Ollama or Tesseract:
 
 ```bash
-./build/dev/apps/kc/kc --project /path/to/project init --vault vault
+kc --project /path/to/project init --vault vault
 ```
 
 The command creates `kc.json`, project-local storage directories, and applies
@@ -141,7 +176,7 @@ Import Markdown, text, or PDF sources from the project directory (or pass
 `--project` explicitly):
 
 ```bash
-./build/dev/apps/kc/kc import "./Probability Notes Week 8.pdf"
+kc import "./Probability Notes Week 8.pdf"
 ```
 
 Each normal import creates a **new logical source**, even for the same filename
@@ -150,7 +185,7 @@ without merging source identities. Keep the returned source ID to explicitly
 revise that document:
 
 ```bash
-./build/dev/apps/kc/kc import --source src_01J... "./Updated Notes.pdf"
+kc import --source src_01J... "./Updated Notes.pdf"
 ```
 
 Explicit revisions preserve the source's display name and kind. Repeating its
@@ -165,7 +200,7 @@ renames, shared storage, batch JSON, and migration details.
 Extract the latest immutable version using the source ID returned by import:
 
 ```bash
-./build/dev/apps/kc/kc extract src_01J...
+kc extract src_01J...
 ```
 
 Markdown and TXT sources produce one native logical page. PDF extraction uses
@@ -174,7 +209,11 @@ uses the configured local OCR provider when native text is unusable. Tesseract
 is the default. On macOS 13 or later, select `apple-vision` in
 `providers.ocr.default` to try on-device handwriting OCR. Use `--ocr-page N`
 for selected handwritten pages with unreliable embedded text, or `--ocr-all`
-for a whole PDF. Use `--force` to run extraction again on an existing source.
+for a whole PDF. Use `--force` to run extraction again on an existing source;
+it also resets reviewed pages. To recheck only failed pages, such as a cover
+that failed before blank pages had their own status, use `--retry-failed`.
+`kc import` warns when a PDF looks like it came from a handwriting app such as
+Goodnotes and suggests `--handwritten`; it never changes the setting itself.
 See the [extraction guide](libs/extraction/README.md).
 
 Review extraction evidence before compilation. The terminal surface keeps the
@@ -183,22 +222,22 @@ page inline or from a UTF-8 file; either form records a new text hash and marks
 the page `reviewed`:
 
 ```bash
-./build/dev/apps/kc/kc review extraction src_01J...
-./build/dev/apps/kc/kc review extraction src_01J... --page 3 \
+kc review extraction src_01J...
+kc review extraction src_01J... --page 3 \
   --text-file corrected-page.txt
 ```
 
 For handwritten PDFs, mark the source at import and correct pages in a batch:
 
 ```bash
-./build/dev/apps/kc/kc import --handwritten "./My Notes.pdf"
-./build/dev/apps/kc/kc extract src_01J...
-./build/dev/apps/kc/kc review extraction src_01J... --export-dir ./out/my-notes-review
+kc import --handwritten "./My Notes.pdf"
+kc extract src_01J...
+kc review extraction src_01J... --export-dir ./out/my-notes-review
 # Optional: write page-NNNN.suggested.txt files with a local vision model, and
 # review.html to check them beside the page images.
-./build/dev/apps/kc/kc review extraction src_01J... --suggest-dir ./out/my-notes-review
+kc review extraction src_01J... --suggest-dir ./out/my-notes-review
 # Edit each page-NNNN.txt beside its page-NNNN.png, or accept checked suggestions.
-./build/dev/apps/kc/kc review extraction src_01J... --submit-dir ./out/my-notes-review \
+kc review extraction src_01J... --submit-dir ./out/my-notes-review \
   --accept-suggestions 14,16
 ```
 
@@ -224,7 +263,7 @@ against supplied page text and records a redacted `model_runs` audit entry.
 Compile relevant extracted pages into a pending proposal with:
 
 ```bash
-./build/dev/apps/kc/kc compile --concept "Markov Chains"
+kc compile --concept "Markov Chains"
 ```
 
 Add one or more `--source src_01J...` options to restrict the evidence set.
@@ -258,10 +297,10 @@ notes outside the markers. See [accumulated knowledge and legacy recovery](docs/
 Approve a reviewed proposal, then apply it as a separate operation:
 
 ```bash
-./build/dev/apps/kc/kc proposal list --status pending
-./build/dev/apps/kc/kc proposal show prp_01J...
-./build/dev/apps/kc/kc proposal approve prp_01J... --preview PREVIEW_SHA256
-./build/dev/apps/kc/kc apply prp_01J...
+kc proposal list --status pending
+kc proposal show prp_01J...
+kc proposal approve prp_01J... --preview PREVIEW_SHA256
+kc apply prp_01J...
 ```
 
 `proposal show` displays exact complete Markdown, a rendered diff, destination,
@@ -282,7 +321,9 @@ under `.knowledge-compiler/backups/`.
 New articles use quoted YAML strings, an actual empty alias list when needed,
 and no inferred tags. Aliases become user-owned after creation; updates preserve
 frontmatter and index the aliases actually stored there. Generated text renders
-literally, with the writer supplying related links and source footnotes. See
+as readable literal text, escaping only characters that would start Markdown
+syntax, and inline `$...$` math renders in Obsidian. The writer supplies
+related links and source footnotes. See
 [Markdown metadata and rendering](docs/MARKDOWN_METADATA.md) for supported text,
 legacy metadata, and validation rules.
 
@@ -297,20 +338,20 @@ conflicting external edits are preserved. Upgrade with `kc init` for migration 0
 Inspect or restore exact historical revisions with explicit review:
 
 ```bash
-./build/dev/apps/kc/kc history
-./build/dev/apps/kc/kc restore run_01J...
-./build/dev/apps/kc/kc restore run_01J... --preview SHA256_FROM_INSPECTION
-./build/dev/apps/kc/kc recover
+kc history
+kc restore run_01J...
+kc restore run_01J... --preview SHA256_FROM_INSPECTION
+kc recover
 ```
 
 See [durable apply and reviewed restoration](docs/APPLY_RECOVERY.md) for conflict
 recovery, retained artifacts, durability guarantees, and legacy snapshot limits.
 
-Search applied articles locally by title, alias, and generated Markdown body:
+Search applied articles locally by title, alias, and readable article body:
 
 ```bash
-./build/dev/apps/kc/kc search "markov chains"
-./build/dev/apps/kc/kc --json search "transition probability" --limit 5
+kc search "markov chains"
+kc --json search "transition probability" --limit 5
 ```
 
 Results include the article title and project-relative vault path. Title and

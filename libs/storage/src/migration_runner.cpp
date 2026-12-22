@@ -1,5 +1,7 @@
 #include "kc/storage/migration_runner.hpp"
 
+#include "kc/domain/markdown.hpp"
+
 #include <sqlite3.h>
 
 #include <algorithm>
@@ -9,8 +11,10 @@
 #include <iomanip>
 #include <regex>
 #include <set>
+#include <stdexcept>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -117,6 +121,33 @@ void record_migration(Database& database, const int version) {
   }
 }
 
+/// SQL wrapper for domain::searchable_text, so a migration can convert stored
+/// article bodies with exactly the conversion that apply and restore use.
+/// Non-text values (NULL) pass through unchanged.
+void searchable_text_function(sqlite3_context* context, int /*count*/, sqlite3_value** values) {
+  if (sqlite3_value_type(values[0]) != SQLITE_TEXT) {
+    sqlite3_result_value(context, values[0]);
+    return;
+  }
+  const auto* bytes = reinterpret_cast<const char*>(sqlite3_value_text(values[0]));
+  const std::string_view body(bytes, static_cast<std::size_t>(sqlite3_value_bytes(values[0])));
+  try {
+    const auto text = domain::searchable_text(body);
+    sqlite3_result_text64(context, text.data(), text.size(), SQLITE_TRANSIENT, SQLITE_UTF8);
+  } catch (const std::exception& error) {
+    sqlite3_result_error(context, error.what(), -1);
+  }
+}
+
+void register_migration_functions(Database& database) {
+  if (sqlite3_create_function_v2(database.native_handle(), "kc_searchable_text", 1,
+                                 SQLITE_UTF8 | SQLITE_DETERMINISTIC | SQLITE_DIRECTONLY,
+                                 nullptr, searchable_text_function, nullptr, nullptr,
+                                 nullptr) != SQLITE_OK) {
+    throw StorageError("failed to register migration SQL functions");
+  }
+}
+
 }  // namespace
 
 MigrationRunner::MigrationRunner(Database& database, std::filesystem::path migration_directory)
@@ -127,6 +158,7 @@ MigrationResult MigrationRunner::apply_all() {
   // readers while a writer updates project state.
   database_.execute("PRAGMA foreign_keys = ON;");
   database_.execute("PRAGMA journal_mode = WAL;");
+  register_migration_functions(database_);
 
   const auto migrations = discover(migration_directory_);
   auto applied = applied_versions(database_);

@@ -27,6 +27,16 @@ class StatusError : public std::runtime_error {
   StatusErrorKind kind_;
 };
 
+/// The batch review folder last exported for a source, when it still holds
+/// pages that need review.
+struct ReviewFolder {
+  std::filesystem::path directory;
+  /// Exported pages that are still the current, unreviewed (or failed) page.
+  std::size_t pending_pages{0};
+  /// Of those, the pages that have no model suggestion yet.
+  std::size_t pages_without_suggestion{0};
+};
+
 /// One active source and the page state of its latest version only. Earlier
 /// versions and superseded page identities are history, not pending work.
 struct SourceSummary {
@@ -45,6 +55,9 @@ struct SourceSummary {
   std::size_t pending_review_pages{0};
   std::size_t failed_pages{0};
   std::size_t blank_pages{0};
+  /// Set when an exported folder still holds pages to submit, so the next
+  /// step is to suggest or submit there rather than to export again.
+  std::optional<ReviewFolder> review_folder;
 };
 
 /// A proposal that still needs a decision (pending) or an apply (approved).
@@ -94,6 +107,12 @@ struct ProjectStatus {
   std::vector<ArticleSummary> articles;
   RecoveryWork recovery;
 };
+
+/// Suggest the one `kc` command that moves a source forward, if any. It
+/// follows the review loop: export, then (for handwriting) suggest, then
+/// submit, and once no page waits for review, compile. Folder paths are
+/// quoted so the command can be pasted into a shell.
+[[nodiscard]] std::optional<std::string> next_command(const SourceSummary& source);
 
 /// Read sources, page review state, proposals, articles, and recovery work
 /// without changing the project, including without running recovery.

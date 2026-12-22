@@ -35,6 +35,20 @@ struct RenderedArticle {
     const domain::ArticleId& article_id, const domain::VaultConfig& config,
     const CitationState& citations, const std::optional<std::string>& existing);
 
+/// Read the user-owned aliases of an article and check that its frontmatter
+/// still carries the compiler-owned `kc_schema`, `article_id`, and `title`.
+/// Throws VaultError(validation_failed) for invalid or changed frontmatter.
+[[nodiscard]] std::vector<std::string> article_aliases(const std::string& content,
+    const domain::ArticleId& article_id, const std::string& title);
+
+/// Percent-encode a link target: every byte except ASCII letters, digits and
+/// `/ - _ . ~`. This keeps spaces and parentheses from breaking the link.
+[[nodiscard]] std::string encode_markdown_url(std::string_view value);
+
+/// The Markdown link target for a vault-relative source copy, without the PDF
+/// `#page=` fragment.
+[[nodiscard]] std::string source_link_target(const std::filesystem::path& vault_relative_path);
+
 /// Complete line-oriented unified diff; large middles use a correct replacement
 /// hunk instead of allocating an unbounded quadratic comparison matrix.
 [[nodiscard]] std::string rendered_diff(std::string_view before, std::string_view after,

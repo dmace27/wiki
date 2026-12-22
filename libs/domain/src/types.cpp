@@ -56,6 +56,7 @@ ValidationResult validate(const ProjectConfig& config) {
   require(safe_managed_section_id(config.vault.generated_section_id), result, "/vault/generated_section_id", "must be 1-128 ASCII letters, digits, dots, underscores, or hyphens");
   require(!config.providers.llm.default_provider.empty(), result, "/providers/llm/default", "must not be empty");
   require(!config.providers.llm.ollama.base_url.empty(), result, "/providers/llm/ollama/base_url", "must not be empty"); require(!config.providers.llm.ollama.model.empty(), result, "/providers/llm/ollama/model", "must not be empty");
+  require(!config.providers.llm.ollama.vision_model.empty(), result, "/providers/llm/ollama/vision_model", "must not be empty");
   require(config.providers.llm.ollama.timeout_seconds > 0U, result, "/providers/llm/ollama/timeout_seconds", "must be positive");
   require(config.providers.llm.ollama.timeout_seconds <= max_timeout_seconds,
           result, "/providers/llm/ollama/timeout_seconds", "exceeds the portable curl timeout bound");
