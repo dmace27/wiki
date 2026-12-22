@@ -19,6 +19,7 @@ relevant document and explain the migration.
 | [Accumulated knowledge](ACCUMULATED_KNOWLEDGE.md) | Additive updates, explicit regeneration, base revisions, and Task 7 verification. |
 | [Review experience](REVIEW_EXPERIENCE.md) | Exact rendered previews, approval tokens, OCR acceptance/opening, and Task 8 verification. |
 | [Apply recovery](APPLY_RECOVERY.md) | Durable journals, crash reconciliation, external editor protection, history/restore, and Task 9 verification. |
+| [Source copies and vault maintenance](VAULT_MAINTENANCE.md) | Readable source-copy names, disk use, `kc vault check`, and `kc vault reindex`. |
 | [State database](STATE_DATABASE.md) | SQLite design, migration rules, and initial DDL. |
 | [Task 3 verification](TASK_3_VERIFICATION.md) | Automated end-to-end evidence and manual OCR/Obsidian test record. |
 

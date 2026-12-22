@@ -24,6 +24,8 @@ citation_references(const std::vector<domain::Citation> &citations) {
   return rendered;
 }
 
+}  // namespace
+
 std::string encode_markdown_url(const std::string_view value) {
   constexpr std::string_view hexadecimal = "0123456789ABCDEF";
   std::string encoded;
@@ -42,6 +44,12 @@ std::string encode_markdown_url(const std::string_view value) {
   }
   return encoded;
 }
+
+std::string source_link_target(const std::filesystem::path& vault_relative_path) {
+  return encode_markdown_url(domain::path_to_utf8(vault_relative_path));
+}
+
+namespace {
 
 /// JSON double-quoted strings are YAML-compatible and retain string types,
 /// including empty, boolean-looking, null-looking, and numeric-looking values.
@@ -68,6 +76,8 @@ bool yaml_string(const YAML::Node& value) {
       std::regex::icase);
   return !value.Scalar().empty() && !std::regex_match(value.Scalar(), typed);
 }
+
+}  // namespace
 
 /// Read effective user-owned aliases from the final article, without rewriting
 /// frontmatter. Legacy `aliases:` null is treated as an empty list. Ambiguous
@@ -151,18 +161,22 @@ std::vector<std::string> article_aliases(const std::string& content,
   }
 }
 
+namespace {
+
+/// Proposal text uses the readable inline policy (math and emphasis allowed);
+/// titles and source labels stay strictly literal.
 std::string render_managed_content(const domain::ArticleProposal &proposal,
                                    const CitationState &citations) {
   std::ostringstream output;
   bool rendered_related_section = false;
 
   for (const auto &section : proposal.sections) {
-    output << "## " << domain::markdown_literal(section.heading) << "\n\n";
+    output << "## " << domain::markdown_inline(section.heading) << "\n\n";
     for (const auto &block : section.blocks) {
       if (block.kind == domain::BlockKind::bullet) {
         output << "- ";
       }
-      output << domain::markdown_literal(block.text) << citation_references(block.citations) << "\n\n";
+      output << domain::markdown_inline(block.text) << citation_references(block.citations) << "\n\n";
     }
 
     if (section.key == domain::SectionKey::related_concepts) {
@@ -170,7 +184,7 @@ std::string render_managed_content(const domain::ArticleProposal &proposal,
       for (const auto &related : proposal.related_concepts) {
         output << "- [[" << related.title << "]]";
         if (!related.reason.empty()) {
-          output << " — " << domain::markdown_literal(related.reason);
+          output << " — " << domain::markdown_inline(related.reason);
         }
         output << citation_references(related.citations) << "\n";
       }
@@ -185,7 +199,7 @@ std::string render_managed_content(const domain::ArticleProposal &proposal,
     for (const auto &related : proposal.related_concepts) {
       output << "- [[" << related.title << "]]";
       if (!related.reason.empty()) {
-        output << " — " << domain::markdown_literal(related.reason);
+        output << " — " << domain::markdown_inline(related.reason);
       }
       output << citation_references(related.citations) << "\n";
     }
@@ -218,8 +232,7 @@ std::string render_managed_content(const domain::ArticleProposal &proposal,
     if (source.source_kind == domain::SourceKind::pdf) {
       label += ", p. " + std::to_string(source.page_number);
     }
-    auto target =
-        encode_markdown_url(domain::path_to_utf8(source.vault_source_path));
+    auto target = source_link_target(source.vault_source_path);
     if (source.source_kind == domain::SourceKind::pdf) {
       target += "#page=" + std::to_string(source.page_number);
     }
@@ -288,7 +301,7 @@ std::string replace_managed_content(const std::string &existing,
 
 /// Check ownership on the final artifact as well as on incoming fields. A user
 /// prefix/suffix must not introduce an extra ownership marker. Generated text
-/// and source labels are escaped; the managed region must equal that rendering.
+/// and source labels are rendered safely; the managed region must equal that rendering.
 void validate_rendered_article(const std::string& content,
                                const std::string_view start_marker,
                                const std::string_view end_marker,
@@ -358,7 +371,13 @@ RenderedArticle render_article(const domain::ArticleProposal& proposal,
   }
   const auto marker = "<!-- kc:managed:start id=\"" + config.generated_section_id + "\" -->";
   constexpr std::string_view end = "<!-- kc:managed:end -->";
-  const auto managed = render_managed_content(proposal, citations);
+  std::string managed;
+  try {
+    managed = render_managed_content(proposal, citations);
+  } catch (const std::invalid_argument& error) {
+    // Validation normally rejects these first; never write a partial render.
+    throw VaultError(VaultErrorKind::validation_failed, error.what());
+  }
   auto content = existing ? replace_managed_content(*existing, marker, end, managed)
                           : render_new_article(proposal, article_id, marker, end, managed);
   auto aliases = article_aliases(content, article_id, proposal.article.title);

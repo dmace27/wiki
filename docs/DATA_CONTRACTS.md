@@ -110,15 +110,18 @@ structural validation, and shared semantic checks.
 
 The compiler owns only the content between `kc:managed` markers. The writer
 builds source footnotes itself from validated citation records. Text fields
-are rendered literally, with multiline prose folded into one cited block. See
+are rendered as literal text with the fewest escapes, plus validated inline
+`$...$` math and emphasis, with multiline prose folded into one cited block. See
 [Markdown metadata and rendering](MARKDOWN_METADATA.md) for the content policy,
 YAML string serialization, alias ownership, and final article checks.
 
-Vault source copies use the immutable name
-`<source_id>-<source_version_id>.<extension>` under the configured
-`vault.source_directory`. PDF footnotes append `#page=<page_number>`; this
-keeps a citation target stable even after a later version of the same logical
-source is imported.
+Vault source copies use the readable immutable name
+`<display name> (<first 12 hex digits of SHA-256>).<extension>` under the
+configured `vault.source_directory`. Copies made by earlier releases, named
+`<source_id>-<source_version_id>.<extension>`, keep being used when they exist.
+PDF footnotes append `#page=<page_number>`; this keeps a citation target stable
+even after a later version of the same logical source is imported. See
+[source copies and vault maintenance](VAULT_MAINTENANCE.md).
 
 ```markdown
 ---
@@ -148,8 +151,8 @@ A Markov chain moves between states\. [^pg_01J00000000000000000000000]
 
 ## Sources
 
-[^pg_01J00000000000000000000000]: [Probability Notes, Week 8, p. 3](_sources/src_01J00000000000000000000000-ver_01J00000000000000000000000.pdf#page=3)
-[^pg_01J00000000000000000000001]: [Probability Notes, Week 8, p. 4](_sources/src_01J00000000000000000000000-ver_01J00000000000000000000000.pdf#page=4)
+[^pg_01J00000000000000000000000]: [Probability Notes, Week 8, p. 3](_sources/Probability%20Notes%2C%20Week%208%20%283f9a12bc0d4e%29.pdf#page=3)
+[^pg_01J00000000000000000000001]: [Probability Notes, Week 8, p. 4](_sources/Probability%20Notes%2C%20Week%208%20%283f9a12bc0d4e%29.pdf#page=4)
 
 <!-- kc:managed:end -->
 

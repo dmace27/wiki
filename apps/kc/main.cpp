@@ -10,9 +10,11 @@
 #include "kc/search/search_index.hpp"
 #include "kc/status/doctor.hpp"
 #include "kc/status/project_status.hpp"
+#include "kc/storage/migration_location.hpp"
 #include "kc/storage/project_initializer.hpp"
 #include "kc/vault/vault_writer.hpp"
 #include "kc/vault/preview.hpp"
+#include "vault_commands.hpp"
 
 #include <CLI/CLI.hpp>
 #include <nlohmann/json.hpp>
@@ -30,15 +32,13 @@
 
 namespace {
 
-/// Locate SQL migrations beside an installed executable, with the source tree
-/// as a development-build fallback.
-std::filesystem::path migration_directory(const char* executable) {
-  const auto executable_path = std::filesystem::absolute(executable).lexically_normal();
-  const auto installed = executable_path.parent_path().parent_path() / KC_INSTALL_MIGRATIONS_SUBDIR;
-  if (std::filesystem::is_directory(installed)) {
-    return installed;
-  }
-  return KC_SOURCE_MIGRATIONS_DIR;
+/// Locate SQL migrations for this executable: `share/kc/migrations` beside an
+/// installed `bin/kc` (found even when `kc` runs through PATH or a symlink), or
+/// the source tree's `migrations/` for a development build.
+std::filesystem::path migration_directory(const char* argv0) {
+  return kc::storage::resolve_migration_directory(
+      kc::storage::running_executable_path(argv0), KC_MIGRATIONS_FROM_BINDIR,
+      KC_SOURCE_MIGRATIONS_DIR);
 }
 
 /// Build the stable machine-readable response for a successful `kc init`.
@@ -945,7 +945,7 @@ int main(const int argc, char** argv) {
   // Define the command-line interface before parsing so CLI11 can generate help
   // and validate required subcommands consistently.
   CLI::App app{"Compile personal learning sources into a source-grounded knowledge base", "kc"};
-  app.set_version_flag("--version", "kc 0.1.0");
+  app.set_version_flag("--version", "kc " KC_VERSION);
   app.require_subcommand(1);
 
   std::filesystem::path project = std::filesystem::current_path();
@@ -1206,6 +1206,16 @@ int main(const int argc, char** argv) {
   bool keep_user_file = false;
   recover_command->add_flag("--keep-user-file",keep_user_file,"Archive interrupted journal, preserve current user bytes and retain recovery artifacts");
 
+  auto* vault_command = app.add_subcommand("vault", "Check the vault or rebuild its search index");
+  vault_command->fallthrough();
+  vault_command->require_subcommand(1);
+  auto* vault_check_command = vault_command->add_subcommand(
+      "check", "Report missing, moved, or edited articles, broken source links, and source disk use");
+  vault_check_command->fallthrough();
+  auto* vault_reindex_command = vault_command->add_subcommand(
+      "reindex", "Rebuild search from the current article files and record moved articles");
+  vault_reindex_command->fallthrough();
+
   auto* search_command = app.add_subcommand(
       "search", "Search generated article titles, aliases, and body text");
   search_command->fallthrough();
@@ -1222,8 +1232,9 @@ int main(const int argc, char** argv) {
   try {
     app.parse(argc, argv);
   } catch (const CLI::ParseError& error) {
-    app.exit(error);
-    return 2;
+    // CLI11 reports --help and --version as "errors" with exit code 0: print
+    // them and succeed. Every real parse error maps to the contract's exit 2.
+    return app.exit(error) == 0 ? 0 : 2;
   }
 
   if (*init) {
@@ -1990,6 +2001,23 @@ int main(const int argc, char** argv) {
       return vault_exit_code(error.kind());
     } catch (const std::exception& error) {
       if (json_output) std::cout << error_json(command,"state_error",error.what()).dump() << '\n';
+      else std::cerr << "kc " << command << ": " << error.what() << '\n';
+      return 6;
+    }
+  }
+
+  if (*vault_check_command || *vault_reindex_command) {
+    const std::string command = *vault_check_command ? "vault check" : "vault reindex";
+    try {
+      discover_project_if_unspecified(project, *project_option, command);
+      return *vault_check_command ? kc::cli::run_vault_check(project, json_output, quiet)
+                                  : kc::cli::run_vault_reindex(project, json_output, quiet);
+    } catch (const kc::vault::VaultError& error) {
+      if (json_output) std::cout << error_json(command, vault_error_code(error.kind()), error.what()).dump() << '\n';
+      else std::cerr << "kc " << command << ": " << error.what() << '\n';
+      return vault_exit_code(error.kind());
+    } catch (const std::exception& error) {
+      if (json_output) std::cout << error_json(command, "state_error", error.what()).dump() << '\n';
       else std::cerr << "kc " << command << ": " << error.what() << '\n';
       return 6;
     }
