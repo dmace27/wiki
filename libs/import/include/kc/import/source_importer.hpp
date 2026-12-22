@@ -39,6 +39,10 @@ struct ImportResult {
   bool deduplicated{false};
   /// True when a new revision restores bytes from an earlier revision.
   bool restored{false};
+  /// The PDF producer or creator, when it names a handwriting app but the
+  /// source is not marked handwritten. Import never marks it automatically:
+  /// the caller should suggest `--handwritten` instead.
+  std::optional<std::string> handwriting_app_producer;
 };
 
 struct ImportOptions {

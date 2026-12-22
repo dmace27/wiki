@@ -1,5 +1,7 @@
 #include "kc/import/source_importer.hpp"
 
+#include "kc/import/pdf_producer.hpp"
+
 #include "kc/domain/text.hpp"
 #include "kc/domain/path.hpp"
 
@@ -414,6 +416,14 @@ ImportResult SourceImporter::import_file(const std::filesystem::path& input_path
 
   std::string hash;
   std::uint64_t byte_size = 0;
+  // Read from the staged copy, so the hint describes the bytes imported.
+  const auto producer = format.kind == domain::SourceKind::pdf
+                            ? handwriting_app_producer(staged.path())
+                            : std::nullopt;
+  // Only a source that is not already handwritten needs the hint.
+  const auto hint_for = [&producer](const domain::Source& source) {
+    return source.handwritten ? std::nullopt : producer;
+  };
   try {
     if (format.kind != domain::SourceKind::pdf) {
       std::ifstream input(staged.path(), std::ios::binary);
@@ -492,6 +502,7 @@ ImportResult SourceImporter::import_file(const std::filesystem::path& input_path
       if (latest.step() == SQLITE_ROW && latest.text(0) == hash) {
         auto current = find_version_by_hash(connection, hash, source->source_id);
         database.execute("COMMIT;");
+        current->handwriting_app_producer = hint_for(current->source);
         return *current;
       }
       restored = find_version_by_hash(connection, hash, source->source_id).has_value();
@@ -546,7 +557,8 @@ ImportResult SourceImporter::import_file(const std::filesystem::path& input_path
                         .source_created = source_created,
                         .version_created = true,
                         .deduplicated = existing.has_value(),
-                        .restored = restored};
+                        .restored = restored,
+                        .handwriting_app_producer = hint_for(*source)};
   } catch (...) {
     try {
       database.execute("ROLLBACK;");

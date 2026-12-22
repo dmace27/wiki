@@ -572,6 +572,17 @@ class NoTextOcrProvider final : public kc::extraction::OcrProvider {
   }
 };
 
+/// Reads the same caption from every page it is asked about.
+class CaptionOcrProvider final : public kc::extraction::OcrProvider {
+ public:
+  [[nodiscard]] std::string_view name() const noexcept override { return "caption"; }
+  [[nodiscard]] kc::extraction::OcrResult recognize(const std::filesystem::path& image) override {
+    images.push_back(image);
+    return {.succeeded = true, .text = "Drawing caption"};
+  }
+  std::vector<std::filesystem::path> images;
+};
+
 }  // namespace
 
 TEST_CASE("a page with nothing on it is blank, not failed", "[blank-page]") {
@@ -611,4 +622,78 @@ TEST_CASE("a page with nothing on it is blank, not failed", "[blank-page]") {
   // A reviewer who does see something there can still transcribe it.
   static_cast<void>(reviewer.correct_page_text(source, 1, "Notebook title\n"));
   CHECK(reviewer.review_extraction(source).pages[0].text_status == TextStatus::reviewed);
+}
+
+TEST_CASE("retrying failed pages rechecks only them and keeps reviews", "[blank-page][retry-failed]") {
+  using kc::domain::TextStatus;
+  kc::test::TemporaryDirectory temporary;
+  const auto root = temporary.path() / "project";
+  const auto initialized = kc::storage::initialize_project(init_options(root));
+  const auto pdf_path = temporary.path() / "notes.pdf";
+  write_file(pdf_path, "%PDF cover fixture");
+  kc::source_import::SourceImporter importer(root);
+  const auto source = importer.import_file(pdf_path).source.source_id;
+  const auto first = kc::extraction::Extractor(root, std::make_unique<CoverPdfAdapter>(),
+                                               std::make_unique<NoTextOcrProvider>())
+                         .extract(source);
+  REQUIRE(first.pages.size() == 3U);
+
+  // A project extracted before blank pages had their own status: the cover
+  // is failed. The typed page has been reviewed since.
+  {
+    kc::storage::Database database(initialized.state_path);
+    database.execute("UPDATE source_pages SET text_status = 'failed' WHERE page_number = 1");
+  }
+  kc::review::ReviewService reviewer(root);
+  static_cast<void>(reviewer.correct_page_text(source, 3, "Reviewed typed page\n"));
+
+  auto ocr = std::make_unique<CaptionOcrProvider>();
+  auto* caption = ocr.get();
+  kc::extraction::Extractor extractor(root, std::make_unique<FailingPdfAdapter>(), std::move(ocr));
+  // The renderer fails if called: a retry reads the images it already has.
+  const auto retried = extractor.retry_failed_pages(source);
+  CHECK_FALSE(retried.reused);
+  CHECK(retried.retried_pages == 2U);
+  CHECK(retried.failed_pages == 0U);
+  // The cover is blank without asking OCR; the drawing is read again.
+  REQUIRE(caption->images.size() == 1U);
+  CHECK(caption->images.front().filename() == "page-0002.png");
+
+  const auto pages = reviewer.review_extraction(source).pages;
+  REQUIRE(pages.size() == 3U);
+  CHECK(pages[0].text_status == TextStatus::blank);
+  CHECK(pages[1].text_status == TextStatus::ocr_unreviewed);
+  CHECK(pages[1].text == "Drawing caption");
+  CHECK(pages[2].text_status == TextStatus::reviewed);
+  CHECK(pages[2].text == "Reviewed typed page\n");
+  for (std::size_t index = 0; index < pages.size(); ++index) {
+    CHECK(pages[index].page_id == first.pages[index].page_id);
+  }
+
+  // Nothing is left to recheck, so nothing runs.
+  const auto again = extractor.retry_failed_pages(source);
+  CHECK(again.reused);
+  CHECK(again.retried_pages == 0U);
+  CHECK(caption->images.size() == 1U);
+}
+
+TEST_CASE("a failed page that is still unreadable stays failed after a retry", "[retry-failed]") {
+  using kc::domain::TextStatus;
+  kc::test::TemporaryDirectory temporary;
+  const auto root = temporary.path() / "project";
+  static_cast<void>(kc::storage::initialize_project(init_options(root)));
+  const auto pdf_path = temporary.path() / "notes.pdf";
+  write_file(pdf_path, "%PDF cover fixture");
+  kc::source_import::SourceImporter importer(root);
+  const auto source = importer.import_file(pdf_path).source.source_id;
+  kc::extraction::Extractor extractor(root, std::make_unique<CoverPdfAdapter>(),
+                                      std::make_unique<NoTextOcrProvider>());
+  static_cast<void>(extractor.extract(source));
+
+  const auto retried = extractor.retry_failed_pages(source);
+  CHECK(retried.retried_pages == 1U);
+  CHECK(retried.failed_pages == 1U);
+  CHECK(retried.ocr_error == "Page 2 (no-text): found no text");
+  CHECK(kc::review::ReviewService(root).review_extraction(source).pages[1].text_status ==
+        TextStatus::failed);
 }

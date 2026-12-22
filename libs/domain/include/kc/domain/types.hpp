@@ -65,10 +65,18 @@ struct VaultConfig {
   auto operator<=>(const VaultConfig&) const = default;
 };
 
+/// Local vision model that suggests transcriptions of handwritten pages. It
+/// is separate from the compile model, which only has to handle text.
+inline constexpr std::string_view default_ollama_vision_model = "qwen3.8:27b";
+
 struct OllamaConfig {
   std::string base_url{"http://127.0.0.1:11434"};
+  /// Text model used by `kc compile`.
   std::string model{"gemma3:12b"};
   std::uint32_t timeout_seconds{300};
+  /// Vision model used by `kc review extraction --suggest-dir`. Optional in
+  /// `kc.json`, so projects made before the key existed keep this default.
+  std::string vision_model{default_ollama_vision_model};
 
   auto operator<=>(const OllamaConfig&) const = default;
 };

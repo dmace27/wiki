@@ -21,6 +21,7 @@ add_executable(kc_tests
   unit/domain_json_tests.cpp
   unit/extraction_adapter_tests.cpp
   unit/id_tests.cpp
+  unit/pdf_producer_tests.cpp
   unit/proposal_validator_tests.cpp
   unit/schema_fixture_tests.cpp
   unit/sha256_tests.cpp

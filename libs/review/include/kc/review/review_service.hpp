@@ -113,6 +113,29 @@ struct BatchExportResult {
   std::vector<ExportedPage> pages;
 };
 
+/// One page of a batch export folder, as its manifest describes it.
+struct ExportFolderPage {
+  std::uint32_t page_number{1};
+  /// The page identity that was exported; a newer extraction replaces it.
+  domain::PageId page_id;
+  /// True when a suggestion was generated and its file is still there.
+  bool has_suggestion{false};
+};
+
+/// The folder the latest batch export of a source went to.
+struct ExportFolder {
+  std::filesystem::path directory;
+  domain::SourceVersionId source_version_id;
+  std::vector<ExportFolderPage> pages;
+};
+
+/// Find the folder recorded by the latest `export_pending_pages` call for a
+/// source, without changing anything. Returns nothing when no export was
+/// recorded, or when the folder or its manifest is gone or unreadable.
+[[nodiscard]] std::optional<ExportFolder> find_export_folder(
+    const std::filesystem::path& project_root, const domain::ProjectConfig& config,
+    const domain::SourceId& source_id);
+
 /// What a batch submission did with one exported page.
 enum class BatchPageOutcome {
   corrected,         ///< The edited text was recorded as reviewed.
@@ -243,7 +266,8 @@ class ReviewService {
       const domain::SourceId& source_id, std::uint32_t page_number,
       const std::optional<std::string>& expected_text_sha256 = std::nullopt) const;
   /// Write each pending or failed page's text and image, plus a manifest of
-  /// draft hashes, into a new or empty directory. Changes no review state.
+  /// draft hashes, into a new or empty directory. Changes no review state, but
+  /// records the folder so `find_export_folder` (and `kc status`) can find it.
   [[nodiscard]] BatchExportResult export_pending_pages(
       const domain::SourceId& source_id, const std::filesystem::path& directory) const;
   /// Submit the edited files of an exported directory, each page on its own, so

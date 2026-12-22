@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <fstream>
 #include <iomanip>
+#include <map>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -365,6 +366,36 @@ std::unique_ptr<models::ModelRunner> make_model_runner(
   }
 }
 
+/// Explain why compile found no evidence, and name the command that fixes it.
+/// Pages waiting for review are the usual cause, and `--source` cannot help
+/// with them, so say so instead of suggesting it.
+std::string no_evidence_message(const CompileOptions& options,
+                                const std::map<std::string, std::size_t>& waiting) {
+  auto message = "no usable extracted pages matched concept '" + options.concept_title + "'";
+  if (waiting.empty()) {
+    if (!options.source_ids.empty()) {
+      return message + "; the selected source(s) have no usable pages yet; run 'kc status' "
+                       "to see what each one needs";
+    }
+    return message + "; pass --source to compile from explicitly curated sources";
+  }
+  std::size_t total = 0;
+  for (const auto& [source_id, count] : waiting) total += count;
+  message += "; " + std::to_string(total) + " matching page(s) are waiting for review";
+  if (waiting.size() == 1U) {
+    const auto& source_id = waiting.begin()->first;
+    message += ". Review them with 'kc review extraction " + source_id +
+               " --export-dir DIR', or submit a folder you already exported with --submit-dir";
+  } else {
+    message += " in sources";
+    for (const auto& [source_id, count] : waiting) {
+      message += " " + source_id + " (" + std::to_string(count) + ")";
+    }
+    message += ". Review each with 'kc review extraction SOURCE_ID --export-dir DIR'";
+  }
+  return message + ", then compile again";
+}
+
 }  // namespace
 
 class Compiler::Impl {
@@ -387,9 +418,12 @@ class Compiler::Impl {
     verify_state_database();
   }
 
+  /// `waiting`, when given, receives the number of pages per source that
+  /// would have matched but are failed or still waiting for review.
   [[nodiscard]] std::vector<domain::ExtractedPage> select_evidence(
       const CompileOptions& options,
-      std::unordered_map<std::string, nlohmann::json>* snapshots = nullptr) const {
+      std::unordered_map<std::string, nlohmann::json>* snapshots = nullptr,
+      std::map<std::string, std::size_t>* waiting = nullptr) const {
     validate_options(options);
     static_cast<void>(read_config(project_root_));
 
@@ -424,10 +458,16 @@ class Compiler::Impl {
         const auto text = statement.text(4);
         const auto require_review = statement.integer(14) != 0;
         // A source filter narrows selection but does not grant review.
-        if (status == domain::TextStatus::failed || text.empty() ||
+        if (status == domain::TextStatus::failed ||
             domain::needs_extraction_review(status, require_review)) {
+          // Count it only if it would have been selected once reviewed.
+          if (waiting && (!requested_sources.empty() ||
+                          relevance_score(statement.text(7), text, options.concept_title) != 0U)) {
+            ++(*waiting)[source_id];
+          }
           continue;
         }
+        if (text.empty()) continue;
 
         CandidatePage candidate{
             .page = {.page_id = {statement.text(0)},
@@ -535,13 +575,11 @@ class Compiler::Impl {
     auto canonical_options = options;
     canonical_options.concept_title = target.title;
     std::unordered_map<std::string, nlohmann::json> snapshots;
-    auto pages = select_evidence(canonical_options, &snapshots);
+    std::map<std::string, std::size_t> waiting;
+    auto pages = select_evidence(canonical_options, &snapshots, &waiting);
     if (pages.empty()) {
-      throw CompilerError(
-          CompilerErrorKind::no_evidence,
-          "no usable extracted pages matched concept '" +
-              options.concept_title +
-              "'; pass --source to compile from explicitly curated sources");
+      throw CompilerError(CompilerErrorKind::no_evidence,
+                          no_evidence_message(options, waiting));
     }
 
     const auto operation = target.article_id
