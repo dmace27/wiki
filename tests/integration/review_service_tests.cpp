@@ -619,11 +619,15 @@ TEST_CASE("altered, stale, and competing suggestions are refused", "[batch-revie
   ScriptedModel model;
   model.replies = {"One", "Two", "Bayes theorem 5"};
   const auto suggested = reviewer.suggest_exported_pages(source_id, folder, model);
-  CHECK(suggested[1].flags.empty());
+  // "Two" has none of the words OCR read on page 2, so that line may be missing.
+  REQUIRE(suggested[1].flags.size() == 1U);
+  CHECK(suggested[1].flags[0].missing == std::vector<std::string>{"belifa baed on enidere"});
+  CHECK(suggested[1].flags[0].unmatched.empty());
   REQUIRE(suggested[2].flags.size() == 1U);
   // A rerun flags kept suggestions again without calling the model.
   CHECK(reviewer.suggest_exported_pages(source_id, folder, model)[2].flags.size() == 1U);
   CHECK(model.requests.size() == 3U);
+  CHECK(suggested[2].unchecked.empty());
 
   // Page 1's suggestion was altered, page 2 changed after export, and page 3
   // has the reviewer's own edits.

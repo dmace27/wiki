@@ -718,8 +718,15 @@ nlohmann::json batch_suggest_json(const kc::domain::SourceId& source_id, const s
       item["text_path"] = kc::domain::path_to_utf8(*page.text_path);
       item["flags"] = nlohmann::json::array();
       for (const auto& flag : page.flags) {
-        item["flags"].push_back({{"line", flag.line}, {"unmatched", flag.unmatched}});
+        item["flags"].push_back({{"line", flag.line},
+                                 {"unmatched", flag.unmatched},
+                                 {"swapped", flag.swapped},
+                                 {"words", flag.words},
+                                 {"missing", flag.missing}});
       }
+      item["unchecked"] = {{"page", page.unchecked.page},
+                           {"lines", page.unchecked.lines},
+                           {"ocr_lines", page.unchecked.draft_lines}};
     }
     if (page.error) item["error"] = *page.error;
     failed = failed || page.outcome == kc::review::SuggestionOutcome::failed ||
@@ -1588,6 +1595,14 @@ int main(const int argc, char** argv) {
               } else if (!quiet && page.outcome == kc::review::SuggestionOutcome::suggested) {
                 std::cerr << "page " << page.page_number << " suggested, " << page.flags.size()
                           << " line(s) to check first\n";
+              }
+              // Also for suggestions from an earlier run, which are compared again.
+              if (!quiet && !page.unchecked.empty()) {
+                std::cerr << "page " << page.page_number
+                          << (page.unchecked.page
+                                  ? " has too much text to compare with OCR; check every line\n"
+                                  : " has too much text to compare fully; review.html shows what "
+                                    "was not checked\n");
               }
             });
         const auto count = [&](const kc::review::SuggestionOutcome outcome) {

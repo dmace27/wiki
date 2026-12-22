@@ -185,6 +185,8 @@ struct PageSuggestionResult {
   std::optional<std::filesystem::path> text_path;
   /// Lines to check first. No flags does not mean the suggestion is correct.
   std::vector<SuggestionFlag> flags;
+  /// What was too long to compare, where missing flags mean nothing.
+  UncheckedParts unchecked;
   std::optional<std::string> error;
 };
 

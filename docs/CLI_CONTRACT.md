@@ -268,9 +268,17 @@ code is the highest per-page code. Unedited pages are not a failure.
 `blank`, `not_attempted`, or `failed` (with an `error` message). A `blank` page
 has nothing on it, so the model is not asked and the exit code is unaffected. `review_path` is the
 side-by-side document, or null when no page has a suggestion. Each page with a
-suggestion has `flags`: a one-based `line` of the suggestion and the `unmatched`
-digits or comparison signs that the OCR draft lacks there. Flags are hints and
-do not affect the exit code or acceptance. If any page failed or
+suggestion has `flags`: a one-based `line` of the suggestion and four lists,
+any of which may be empty. `unmatched` has digits or comparison signs that the
+OCR draft lacks there. `swapped` has symbol pairs, such as `A_2|A_1`, that OCR
+read in the other order. `words` has words OCR read nothing like. `missing` has
+OCR lines after this line that the suggestion seems to lack. Flags are hints and
+do not affect the exit code or acceptance. Each such page also has `unchecked`,
+which says what had too much text to compare. `page` is true if nothing was
+compared, so `flags` is empty. `lines` has suggestion lines compared only for
+digits and signs, and `ocr_lines` counts OCR lines not looked for in the
+suggestion. An ordinary page has `false`, `[]`, and `0`. Text mode reports such
+pages on stderr. If any page failed or
 was not attempted, `ok` is false with code `batch_incomplete` and the exit code
 is 4. Saved suggestions are kept.
 
