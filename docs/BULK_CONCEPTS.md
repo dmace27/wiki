@@ -226,9 +226,11 @@ smoother:
   or roll back as one unit. Today, rerunning `apply --all-approved` after
   fixing the problem continues the batch.
 - **Skip updates that add nothing.** `compile --all-from` proposes an update
-  for every concept that already has an article. It could skip a concept when
-  every discovered page is already cited by its article, or offer a
-  `--new-only` mode.
+  for every concept that already has an article. In the real run, recompiling
+  5 applied concepts from the same pages produced 5 updates. They added 6 to 21
+  lines of reworded claims and no new evidence. Bulk compile could skip a
+  concept when every discovered page is already cited by its article, or offer
+  a `--new-only` mode.
 - **Synonym merging.** Discovery merges titles only by identity, or when the
   model reuses a known title. It could suggest probable synonyms, such as
   "Bayes' Law" and "Bayes' Theorem", for the user to confirm. It would never
@@ -237,14 +239,11 @@ smoother:
   ("Event") or too narrow ("Committee"). Prompt tuning, a minimum-evidence
   rule, or ranking by page coverage could reduce how much curation the list
   needs.
-- **Rendering of generated articles.** This is outside bulk concepts but shows
-  in every batch: Markdown is over-escaped, stray evidence markers such as
-  `\[4\]` remain, and related concepts are empty. These are STATUS items P0 2
-  and 3.
-- **Live check of the review file.** The review file now shows the complete
-  article text only for updates, because a new article's diff already holds it.
-  That change came after the real-model run, so it has only been checked by
-  the automated tests.
+- **Stray evidence markers.** This is outside bulk concepts. Markdown is now
+  readable and articles link to each other, but the model still sometimes
+  writes an evidence ID into the prose that is not one of the block's own
+  citations. Those are kept and render as `\[6\]`; the real run had 2 in 5
+  articles.
 
 ## Verification
 
