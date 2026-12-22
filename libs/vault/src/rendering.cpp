@@ -152,19 +152,6 @@ std::vector<std::string> article_aliases(const std::string& content,
   }
 }
 
-/// Escape one piece of a block whose neighbours are wiki links. Wrapping the
-/// piece in letters makes markdown_literal keep the spaces at its edges, so the
-/// pieces join to exactly what markdown_literal would produce for the whole
-/// text, plus the links.
-std::string literal_piece(const std::string_view piece, const bool after_link,
-                          const bool before_link) {
-  auto escaped = domain::markdown_literal((after_link ? "x" : "") + std::string(piece) +
-                                          (before_link ? "x" : ""));
-  if (before_link) escaped.pop_back();
-  if (after_link) escaped.erase(0, 1);
-  return escaped;
-}
-
 /// Turns the first mention of each related concept in generated prose into a
 /// wiki link. Links come only from the proposal's own related concepts, so the
 /// rendering stays a pure function of approved content: applying another
@@ -172,8 +159,7 @@ std::string literal_piece(const std::string_view piece, const bool after_link,
 class InlineLinker {
  public:
   explicit InlineLinker(const domain::ArticleProposal &proposal) {
-    const auto self = domain::concept_identity_key(proposal.article.title);
-    std::unordered_set<std::string> seen{self};
+    std::unordered_set<std::string> seen{domain::concept_identity_key(proposal.article.title)};
     for (const auto &related : proposal.related_concepts) {
       if (seen.insert(domain::concept_identity_key(related.title)).second) {
         titles_.push_back(related.title);
@@ -185,48 +171,15 @@ class InlineLinker {
     });
   }
 
+  /// markdown_inline(text), with links for concepts not yet linked.
   std::string render(const std::string &text) {
-    struct Link {
-      domain::TextSpan span;
-      std::string target;
-    };
-    std::vector<Link> links;
+    std::vector<std::string> pending;
     for (const auto &title : titles_) {
-      if (linked_.contains(title)) continue;
-      // Take the first mention that a longer title has not already claimed.
-      for (std::size_t from = 0; from < text.size();) {
-        auto span = domain::find_lexical_phrase(std::string_view(text).substr(from), title);
-        if (!span) break;
-        span->begin += from;
-        span->end += from;
-        from = span->end;
-        const bool overlaps = std::ranges::any_of(links, [&](const Link &link) {
-          return span->begin < link.span.end && link.span.begin < span->end;
-        });
-        const auto shown = std::string_view(text).substr(span->begin, span->end - span->begin);
-        // The shown text becomes the link's display text. Skip mentions that
-        // would need escaping there; the related list still links them.
-        if (overlaps || shown.find_first_of("[]|#^\\\n\r\t") != std::string_view::npos) {
-          continue;
-        }
-        links.push_back({*span, shown == title ? title : title + "|" + std::string(shown)});
-        linked_.insert(title);
-        break;
-      }
+      if (!linked_.contains(title)) pending.push_back(title);
     }
-    if (links.empty()) return domain::markdown_literal(text);
-
-    std::ranges::sort(links, {}, [](const Link &link) { return link.span.begin; });
-    std::string output;
-    std::size_t copied = 0;
-    for (std::size_t index = 0; index < links.size(); ++index) {
-      const auto piece = std::string_view(text).substr(copied, links[index].span.begin - copied);
-      output += literal_piece(piece, index != 0, true);
-      output += "[[" + links[index].target + "]]";
-      copied = links[index].span.end;
-    }
-    output += literal_piece(std::string_view(text).substr(copied), true, false);
-    return output;
+    auto rendered = domain::markdown_inline_linked(text, pending);
+    for (const auto index : rendered.linked) linked_.insert(pending[index]);
+    return std::move(rendered.markdown);
   }
 
  private:
@@ -239,7 +192,7 @@ void render_related_list(std::ostringstream &output,
   for (const auto &related : proposal.related_concepts) {
     output << "- [[" << related.title << "]]";
     if (!related.reason.empty()) {
-      output << " — " << domain::markdown_literal(related.reason);
+      output << " — " << domain::markdown_inline(related.reason);
     }
     output << citation_references(related.citations) << "\n";
   }
@@ -248,6 +201,8 @@ void render_related_list(std::ostringstream &output,
   }
 }
 
+/// Proposal text uses the readable inline policy (math and emphasis allowed);
+/// titles and source labels stay strictly literal.
 std::string render_managed_content(const domain::ArticleProposal &proposal,
                                    const CitationState &citations) {
   std::ostringstream output;
@@ -255,7 +210,7 @@ std::string render_managed_content(const domain::ArticleProposal &proposal,
   InlineLinker linker(proposal);
 
   for (const auto &section : proposal.sections) {
-    output << "## " << domain::markdown_literal(section.heading) << "\n\n";
+    output << "## " << domain::markdown_inline(section.heading) << "\n\n";
     for (const auto &block : section.blocks) {
       if (block.kind == domain::BlockKind::bullet) {
         output << "- ";
@@ -372,7 +327,7 @@ std::string replace_managed_content(const std::string &existing,
 
 /// Check ownership on the final artifact as well as on incoming fields. A user
 /// prefix/suffix must not introduce an extra ownership marker. Generated text
-/// and source labels are escaped; the managed region must equal that rendering.
+/// and source labels are rendered safely; the managed region must equal that rendering.
 void validate_rendered_article(const std::string& content,
                                const std::string_view start_marker,
                                const std::string_view end_marker,
@@ -442,7 +397,13 @@ RenderedArticle render_article(const domain::ArticleProposal& proposal,
   }
   const auto marker = "<!-- kc:managed:start id=\"" + config.generated_section_id + "\" -->";
   constexpr std::string_view end = "<!-- kc:managed:end -->";
-  const auto managed = render_managed_content(proposal, citations);
+  std::string managed;
+  try {
+    managed = render_managed_content(proposal, citations);
+  } catch (const std::invalid_argument& error) {
+    // Validation normally rejects these first; never write a partial render.
+    throw VaultError(VaultErrorKind::validation_failed, error.what());
+  }
   auto content = existing ? replace_managed_content(*existing, marker, end, managed)
                           : render_new_article(proposal, article_id, marker, end, managed);
   auto aliases = article_aliases(content, article_id, proposal.article.title);

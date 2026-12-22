@@ -2,6 +2,7 @@
 // concept normalization, and wiki-link rendering.
 #include "kc/domain/concept.hpp"
 #include "kc/domain/id.hpp"
+#include "kc/domain/markdown.hpp"
 #include "kc/models/concept_links.hpp"
 #include "kc/vault/rendering.hpp"
 
@@ -116,7 +117,7 @@ TEST_CASE("articles never render an empty related concepts heading") {
 
   const auto with = render(proposal_with({{.text = "Plain text.", .citations = {cite("x")}}},
       {{.title = "Conditional Probability", .reason = "Defined from it.", .citations = {cite("x")}}}));
-  CHECK(with.find("## Related concepts\n\n- [[Conditional Probability]] — Defined from it\\. [^" +
+  CHECK(with.find("## Related concepts\n\n- [[Conditional Probability]] — Defined from it. [^" +
                   page_id.value + "]") != std::string::npos);
 }
 
@@ -133,10 +134,92 @@ TEST_CASE("the first mention of each related concept in prose becomes a wiki lin
 
   // Text around links keeps its usual escaping and spacing. The longer title
   // wins its overlap, the article never links itself, and headings stay plain.
-  CHECK(content.find("Bayes\\' rule uses [[Conditional Probability|conditional probability]]\\, "
-                     "then [[Probability|probability]] again\\. [^") != std::string::npos);
-  CHECK(content.find("Conditional Probability \\(again\\) is not linked twice\\.") !=
+  CHECK(content.find("Bayes' rule uses [[Conditional Probability|conditional probability]], "
+                     "then [[Probability|probability]] again. [^") != std::string::npos);
+  CHECK(content.find("Conditional Probability (again) is not linked twice.") !=
         std::string::npos);
   CHECK(content.find("## Conditional probability heading") != std::string::npos);
   CHECK(content.find("[[Bayes' Rule|") == std::string::npos);
+}
+
+TEST_CASE("wiki links keep readable Markdown and never break math or emphasis") {
+  using kc::domain::markdown_inline;
+  using kc::domain::markdown_inline_linked;
+  const std::vector<std::string> titles{"Conditional Probability", "Probability"};
+
+  // Without a mention, the output is exactly markdown_inline.
+  const std::string plain = "Mathematically, P(A|B) = P(A ∩ B) / P(B), with $\\frac{1}{2}$.";
+  CHECK(markdown_inline_linked(plain, titles).markdown == markdown_inline(plain));
+  CHECK(markdown_inline_linked(plain, titles).linked.empty());
+
+  // Math is left whole, even when it spells a title; the prose mention after
+  // it is linked instead, and the text around it keeps its readable form.
+  const auto math = markdown_inline_linked(
+      "Use $\\text{Probability}$ and $P(A|B)$ for the probability, not 1/2.", titles);
+  CHECK(math.markdown ==
+        "Use $\\text{Probability}$ and $P(A|B)$ for the [[Probability|probability]], not 1/2.");
+  CHECK(math.linked == std::vector<std::size_t>{1});
+
+  // A link may sit inside emphasis but never crosses its markers.
+  CHECK(markdown_inline_linked("A *conditional probability* here.", titles).markdown ==
+        "A *[[Conditional Probability|conditional probability]]* here.");
+  CHECK(markdown_inline_linked("The *conditional* probability.", titles).markdown ==
+        "The *conditional* [[Probability|probability]].");
+
+  // URL-like words, words joined by markup characters, and markup-bearing
+  // display text stay plain.
+  CHECK(markdown_inline_linked("See www.probability.com today.", titles).linked.empty());
+  CHECK(markdown_inline_linked("A #probability tag.", titles).linked.empty());
+  CHECK(markdown_inline_linked("x_probability_y", titles).linked.empty());
+  CHECK(markdown_inline_linked("conditional_probability", titles).linked.empty());
+
+  // Unpaired dollars and other escapes around a link are unchanged.
+  const auto dollars = markdown_inline_linked("It costs $5 and $10: probability.", titles);
+  CHECK(dollars.markdown == "It costs \\$5 and \\$10: [[Probability|probability]].");
+}
+
+TEST_CASE("a shared alias alone links neither article") {
+  const auto request = request_with(
+      {{.title = "Bayes' Theorem", .aliases = {"Bayes"}},
+       {.title = "Bayesian Inference", .aliases = {"Bayes", "Posterior Updating"}},
+       {.title = "Law of Total Probability", .aliases = {"Total Probability"}}});
+
+  // The shared alias "Bayes" names no single article.
+  auto shared = proposal_with({{.text = "Text.", .citations = {cite("By Bayes we flip it")}}}, {});
+  kc::models::link_known_concepts(shared, request);
+  CHECK(shared.related_concepts.empty());
+
+  // A unique alias still links its article.
+  auto unique = proposal_with(
+      {{.text = "Text.", .citations = {cite("posterior updating with total probability")}}}, {});
+  kc::models::link_known_concepts(unique, request);
+  REQUIRE(unique.related_concepts.size() == 2U);
+  CHECK(unique.related_concepts[0].title == "Bayesian Inference");
+  CHECK(unique.related_concepts[1].title == "Law of Total Probability");
+
+  // A quote that names one article by title links only that one, although
+  // the shared alias appears in it too.
+  auto named = proposal_with(
+      {{.text = "Text.", .citations = {cite("Bayes' theorem, due to Bayes")}}}, {});
+  kc::models::link_known_concepts(named, request);
+  REQUIRE(named.related_concepts.size() == 1U);
+  CHECK(named.related_concepts[0].title == "Bayes' Theorem");
+
+  // A model-chosen shared alias is kept as written: an unresolved link
+  // rather than a guess between the two articles.
+  auto chosen = proposal_with(
+      {{.text = "Text.", .citations = {cite("x")}}},
+      {{.title = "Bayes", .reason = "Chosen by the model.", .citations = {cite("x")}}});
+  kc::models::link_known_concepts(chosen, request);
+  REQUIRE(chosen.related_concepts.size() == 1U);
+  CHECK(chosen.related_concepts[0].title == "Bayes");
+
+  // Title-over-alias precedence: an alias equal to another article's title
+  // never links the alias owner.
+  auto precedence = proposal_with({{.text = "Text.", .citations = {cite("independence holds")}}}, {});
+  kc::models::link_known_concepts(
+      precedence, request_with({{.title = "Independence", .aliases = {}},
+                                {.title = "Conditional Independence", .aliases = {"Independence"}}}));
+  REQUIRE(precedence.related_concepts.size() == 1U);
+  CHECK(precedence.related_concepts[0].title == "Independence");
 }

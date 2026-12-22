@@ -1298,7 +1298,8 @@ TEST_CASE("a second article links to the first by its exact title") {
   CHECK(stored.related_concepts[0].title == "Conditional Probability");
   kc::test::approve_preview(writer, linked.proposal_id);
   const auto content = read_article(project_root / writer.apply(linked.proposal_id).vault_path);
-  CHECK(content.find("reverses a [[Conditional Probability|conditional probability]]\\.") !=
+  CHECK(content.find("Bayes' rule reverses a "
+                     "[[Conditional Probability|conditional probability]]. [^") !=
         std::string::npos);
-  CHECK(content.find("- [[Conditional Probability]] — It reverses one\\.") != std::string::npos);
+  CHECK(content.find("- [[Conditional Probability]] — It reverses one. [^") != std::string::npos);
 }

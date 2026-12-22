@@ -3,6 +3,8 @@
 #include "kc/domain/concept.hpp"
 
 #include <algorithm>
+#include <array>
+#include <utility>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -52,6 +54,10 @@ class NameIndex {
     if (!inserted && found->second != title) {
       found->second.reset();
     }
+  }
+
+  [[nodiscard]] bool contains(const std::string& key) const {
+    return !key.empty() && titles_.contains(key);
   }
 
   [[nodiscard]] std::optional<std::string> find(const std::string& key) const {
@@ -104,14 +110,22 @@ void link_known_concepts(domain::ArticleProposal& proposal,
       alias_lexical.add(lexical(alias), known.title);
     }
   }
-  const auto resolve = [&](const std::string& name) {
+  // The known concept a name refers to, or nothing for an unknown name or an
+  // alias that several concepts share. A shared alias never falls through to
+  // a weaker match: it names no single article.
+  const auto resolve_known = [&](const std::string& name) -> std::optional<std::string> {
     const auto key = identity(name);
     const auto words = lexical(name);
-    if (auto title = title_identity.find(key)) return *title;
-    if (auto title = alias_identity.find(key)) return *title;
-    if (auto title = title_lexical.find(words)) return *title;
-    if (auto title = alias_lexical.find(words)) return *title;
-    return name;
+    const std::array<std::pair<const NameIndex*, const std::string*>, 4> order{
+        {{&title_identity, &key}, {&alias_identity, &key},
+         {&title_lexical, &words}, {&alias_lexical, &words}}};
+    for (const auto& [index, lookup] : order) {
+      if (index->contains(*lookup)) return index->find(*lookup);
+    }
+    return std::nullopt;
+  };
+  const auto resolve = [&](const std::string& name) {
+    return resolve_known(name).value_or(name);
   };
 
   std::vector<domain::RelatedConcept> linked;
@@ -143,15 +157,20 @@ void link_known_concepts(domain::ArticleProposal& proposal,
     if (position.contains(key) || already_related.contains(key) || is_self(known.title)) {
       continue;
     }
+    // Only names that resolve to this concept count as mentions. An alias
+    // shared with another concept, or equal to another concept's title, is
+    // left out, so it can neither link both concepts nor the wrong one.
+    std::vector<std::string> names{known.title};
+    for (const auto& alias : known.aliases) {
+      if (resolve_known(alias) == known.title) names.push_back(alias);
+    }
     std::vector<domain::Citation> citations;
     for (const auto& section : proposal.sections) {
       for (const auto& block : section.blocks) {
         for (const auto& citation : block.citations) {
-          const bool named =
-              mentions(citation.quote, known.title) ||
-              std::ranges::any_of(known.aliases, [&](const auto& alias) {
-                return mentions(citation.quote, alias);
-              });
+          const bool named = std::ranges::any_of(names, [&](const auto& name) {
+            return mentions(citation.quote, name);
+          });
           if (named) {
             add_citations(citations, {citation});
           }

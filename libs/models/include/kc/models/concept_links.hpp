@@ -15,12 +15,15 @@ namespace kc::models {
 ///
 /// - A related title that names a known concept by its title or an alias, up
 ///   to case and punctuation, becomes that concept's exact title, so the link
-///   resolves to its file. Other titles are kept as unresolved links.
+///   resolves to its file. Titles take precedence over aliases. Other titles,
+///   and aliases that several concepts share, are kept as unresolved links.
 /// - Entries for the target concept itself are removed.
 /// - Entries for the same concept are merged; citations are combined and the
 ///   first nonempty reason is kept.
 /// - A known concept that the model left out is added, with an empty reason,
-///   when a quote cited by one of the article's blocks names it. Its
+///   when a quote cited by one of the article's blocks names it by its title
+///   or by an alias that resolves to it alone. A shared alias, or one equal to
+///   another concept's title, never adds a link on its own. Its
 ///   citations are exactly those quotes, so every link stays grounded.
 ///   Concepts in `retained` (related concepts an update keeps from the
 ///   approved article) are not added again.

@@ -114,8 +114,9 @@ A rejected/superseded/applied proposal remains available for historical
 inspection, but its preview is not approvable. Malformed payloads, unsafe paths,
 invalid YAML/markers, changed bases, corrupt/missing sources/images, unreviewed
 cited pages, mismatched normalized citations, and stale captured evidence are
-reported before approval. The renderer continues the literal Markdown policy
-from task 4; model/source text cannot supply its own footnotes or ownership.
+reported before approval, as is unsafe inline math. The renderer follows the
+[Markdown content policy](MARKDOWN_METADATA.md#generated-content-policy);
+model/source text cannot supply its own footnotes or ownership.
 
 ## Inspect, open, accept, and correct extraction text
 
