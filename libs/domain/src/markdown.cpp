@@ -311,8 +311,8 @@ std::size_t emphasis_length(const std::string_view text, const std::size_t open)
 /// consumed length (0 when the text is not such a tag) and fills `math`.
 std::size_t script_tag_length(const std::string_view text, const std::size_t open,
                               std::string& math) {
-  for (const auto [tag, prefix] : {std::pair{std::string_view("sup"), '^'},
-                                   std::pair{std::string_view("sub"), '_'}}) {
+  for (const auto& [tag, prefix] : {std::pair{std::string_view("sup"), '^'},
+                                    std::pair{std::string_view("sub"), '_'}}) {
     const auto opening = "<" + std::string(tag) + ">";
     const auto closing = "</" + std::string(tag) + ">";
     if (!starts_with_ignoring_case(text, open, opening)) {
