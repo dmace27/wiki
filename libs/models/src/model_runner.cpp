@@ -322,6 +322,7 @@ ModelRunResult ModelRunner::generate_concept(
 
   // Bind before parsing because the schema requires article_id on updates.
   bind_article_id(response_document, request);
+  detail::strip_evidence_markers(response_document);
   auto resolution = detail::resolve_evidence_ids(response_document, catalog);
   auto parsed = resolution ? domain::parse_article_proposal(response_document)
                            : domain::ParseResult<domain::ArticleProposal>{.issues = std::move(resolution.issues)};

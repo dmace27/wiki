@@ -20,6 +20,12 @@ using EvidenceCatalog = std::vector<domain::Citation>;
 [[nodiscard]] domain::ValidationResult resolve_evidence_ids(
     nlohmann::json& document, const EvidenceCatalog& catalog);
 
+/// Remove evidence IDs that the model repeats in prose, such as "zero [1]." or
+/// "Bayes' Law [1, 2],". Only IDs in the block's own citations are removed, so
+/// no provenance is lost. Brackets that could be math or part of the sentence
+/// are kept. Call this before resolve_evidence_ids replaces the IDs.
+void strip_evidence_markers(nlohmann::json& document);
+
 /// Build the deterministic prompt and fully self-contained response schema.
 [[nodiscard]] LanguageModelRequest build_concept_prompt(
     const ProposalGenerationRequest& request, const EvidenceCatalog& catalog);

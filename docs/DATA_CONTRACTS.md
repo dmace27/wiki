@@ -84,6 +84,12 @@ array. ModelRunner checks the IDs and expands them into exact quotes and
 half-open byte ranges in the original UTF-8 page text. Malformed or unknown
 IDs fail validation before a proposal can enter review.
 
+Models also tend to repeat those IDs in prose, as in `greater than zero [1].`
+ModelRunner removes such a marker from block text and relationship reasons when
+the block's own citations contain every ID in it, so the footnotes keep the
+provenance. Brackets that may be content stay: indices (`a[1]`), and anything
+after an operator or an introducing word (`x = [1]`, `uniform on [1, 2]`).
+
 ## Article proposal schema
 
 The compiler stores the expanded proposal. The generated content is limited

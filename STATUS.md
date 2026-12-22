@@ -20,8 +20,8 @@ What's left falls into three groups:
 2. **Trust in suggestions.** The model still changes what you wrote.
    `review.html` now highlights changed numbers, but not changed words or
    letters.
-3. **Article output.** `[1]`-style markers are now on almost every sentence,
-   and nearly every punctuation mark is escaped.
+3. **Article output.** Nearly every punctuation mark is escaped. (`[1]`-style
+   markers were on almost every sentence; item 4 fixed that.)
 
 ## What I tested
 
@@ -93,10 +93,20 @@ Run `kc init` once in each existing project to add the status. A cover that
 already failed keeps that status until `kc extract --force`, which also resets
 reviewed pages, so leave it as is in a project you have already reviewed.
 
-**4. Strip `[N]` evidence markers from articles.** This is now the most
-visible defect in every article. This run had 16 of them, on almost every
-sentence. Remove them before rendering, or reject them in validation and
-tell the model in the prompt not to write them.
+**4. Strip `[N]` evidence markers from articles. Done after this report's test
+run.** `kc compile` now removes a marker such as `[1]` or `[1, 2]` before the
+proposal is stored, if the same block cites those IDs. The footnotes still
+carry the sources. Replaying a recorded `gemma3:12b` reply took it from 16
+markers to 0 and changed nothing else. Telling the model not to write them made
+no difference (still 16 in one run), so the prompt is unchanged. `dev` passes
+204/204, and so did `sanitized` before that prompt text was taken out. The
+formula benchmark wasn't rerun, because recognition didn't change.
+
+Brackets that could be math or part of the sentence are kept, such as `a[1]`,
+`uniform on [1, 2]`, and `as shown in [1]`, so an odd marker can still get
+through. Proposals and articles made earlier keep their markers. Compile them
+again with `--regenerate`; a normal update keeps the old text and may add a
+second, clean copy of the same claim.
 
 **5. Make `kc` runnable as `kc`.** This hasn't changed. Every hint the tool
 prints starts with a bare `kc`, which isn't on your PATH. Add an install step

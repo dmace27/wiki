@@ -179,6 +179,62 @@ TEST_CASE("evidence selectors resolve repeated UTF-8 excerpts at their original 
   CHECK(first.quote == quote);
 }
 
+TEST_CASE("evidence IDs repeated in prose are removed without touching other brackets") {
+  kc::test::TemporaryDirectory temporary;
+  const auto root = temporary.path() / "project";
+  const auto initialized = kc::storage::initialize_project(init_options(root));
+
+  // Blank lines separate the page into excerpts 1 to 4. Blocks cite 1 to 3.
+  auto request = generation_request();
+  request.pages.front().text = "First.\n\nSecond.\n\nThird.\n\nFourth.";
+
+  struct Case { std::string text, expected; };
+  const auto example = GENERATE(
+      // Markers, mostly from recorded gemma3:12b replies.
+      Case{"P(B) must be greater than zero [1]. This holds [2].",
+           "P(B) must be greater than zero. This holds."},
+      Case{"known as Bayes' Law [1, 2], provides", "known as Bayes' Law, provides"},
+      Case{"dioxide, and water. [2] This process", "dioxide, and water. This process"},
+      Case{"is red [2].  The probability is 1/4 [2]", "is red.  The probability is 1/4"},
+      Case{"P(A|B) ≠ P(B|A) [1][2].", "P(A|B) ≠ P(B|A)."},
+      Case{"for each Aₙ [1], [3].", "for each Aₙ."},
+      Case{"where $x$ is known [3]", "where $x$ is known"},
+      // Math, indices, and brackets the sentence needs.
+      Case{"X is uniform on [1, 2].", "X is uniform on [1, 2]."},
+      Case{"where x ∈ [1, 2].", "where x ∈ [1, 2]."},
+      Case{"the vector v = [1, 2, 3].", "the vector v = [1, 2, 3]."},
+      Case{"the first item a[1].", "the first item a[1]."},
+      Case{"for t in the interval [1, 3), stop", "for t in the interval [1, 3), stop"},
+      Case{"as shown in [1].", "as shown in [1]."},
+      Case{"[1] is a list.", "[1] is a list."},
+      // IDs the block does not cite, and numbers too long to be IDs.
+      Case{"probability zero [4].", "probability zero [4]."},
+      Case{"probability zero [1, 4].", "probability zero [1, 4]."},
+      Case{"the year [99999999999999999999].", "the year [99999999999999999999]."});
+  CAPTURE(example.text);
+
+  auto draft = valid_proposal();
+  draft["sections"][0]["blocks"][0]["text"] = example.text;
+  draft["sections"][0]["blocks"][0]["citations"] = {1, 2, 3};
+  draft["related_concepts"][0]["reason"] = example.text;
+  draft["related_concepts"][0]["citations"] = {1, 2, 3};
+  auto http = std::make_shared<RecordingHttpClient>();
+  http->next_response = ollama_envelope(draft.dump());
+  kc::models::ModelRunner runner(root, http);
+  const auto result = runner.generate_concept(request);
+
+  REQUIRE(result.proposal);
+  const auto& block = result.proposal->sections.front().blocks.front();
+  CHECK(block.text == example.expected);
+  CHECK(block.citations.size() == 3);
+  CHECK(result.proposal->related_concepts.front().reason == example.expected);
+
+  // The stored run matches the proposal, so review never sees the markers.
+  kc::storage::Database database(initialized.state_path);
+  CHECK(nlohmann::json::parse(database.scalar_text("SELECT response_json FROM model_runs")) ==
+        nlohmann::json(*result.proposal));
+}
+
 TEST_CASE("invalid JSON is redacted and cannot create a proposal") {
   kc::test::TemporaryDirectory temporary;
   const auto project_root = temporary.path() / "project";

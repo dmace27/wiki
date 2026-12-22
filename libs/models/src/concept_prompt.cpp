@@ -7,9 +7,87 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <regex>
+#include <set>
 #include <string>
+#include <string_view>
 
 namespace kc::models::detail {
+namespace {
+
+bool is_space(const char character) {
+  return std::isspace(static_cast<unsigned char>(character)) != 0;
+}
+
+/// Whether a bracket after `before` can be a citation marker. A marker follows a
+/// finished phrase. Brackets after an operator or an introducing word are part
+/// of the content: "x = [1]", "uniform on [1, 2]", "as shown in [1]".
+bool can_precede_marker(std::string_view before) {
+  // Text directly against the bracket is an index such as a[1], unless it ends
+  // a sentence.
+  if (before.empty() ||
+      (!is_space(before.back()) && !std::string_view(".!?").contains(before.back()))) {
+    return false;
+  }
+  while (!before.empty() && is_space(before.back())) {
+    before.remove_suffix(1);
+  }
+  if (before.empty()) {
+    return false;
+  }
+  constexpr std::array<std::string_view, 19> operators{
+      "=", "+", "-", "/", "<", "(", ",", ":", "−", "×", "·",
+      "∈", "∉", "⊂", "⊆", "∪", "∩", "≤", "≥"};
+  if (std::ranges::any_of(operators, [&](const auto symbol) { return before.ends_with(symbol); })) {
+    return false;
+  }
+
+  auto word_start = before.size();
+  while (word_start > 0 && std::isalpha(static_cast<unsigned char>(before[word_start - 1]))) {
+    --word_start;
+  }
+  std::string word(before.substr(word_start));
+  std::ranges::transform(word, word.begin(), [](const unsigned char character) {
+    return static_cast<char>(std::tolower(character));
+  });
+  static const std::set<std::string> introducers{
+      "and",  "are",      "array",  "as",   "at",    "between", "by",  "for",  "from",
+      "in",   "interval", "is",     "list", "matrix", "of",     "on",  "or",   "over",
+      "range", "see",     "set",    "the",  "to",    "vector",  "with"};
+  return !introducers.contains(word);
+}
+
+std::string without_evidence_markers(const std::string& text, const std::set<int>& cited) {
+  // One bracketed ID or list, or several in a row, that ends at whitespace,
+  // punctuation, or the end of the text. Digits are bounded so stoi cannot throw.
+  static const std::regex marker(
+      R"(\[\d{1,6}(?:\s*,\s*\d{1,6})*\](?:\s*,?\s*\[\d{1,6}(?:\s*,\s*\d{1,6})*\])*(?=$|[\s.,;:!?)]))");
+  static const std::regex number(R"(\d+)");
+
+  std::string stripped;
+  std::size_t copied = 0;
+  for (std::sregex_iterator match(text.begin(), text.end(), marker), end; match != end; ++match) {
+    const auto position = static_cast<std::size_t>(match->position());
+    const auto ids = match->str();
+    const bool all_cited = std::all_of(
+        std::sregex_iterator(ids.begin(), ids.end(), number), std::sregex_iterator(),
+        [&](const auto& id) { return cited.contains(std::stoi(id.str())); });
+    if (!all_cited || !can_precede_marker(std::string_view(text).substr(0, position))) {
+      continue;
+    }
+    stripped.append(text, copied, position - copied);
+    while (!stripped.empty() && is_space(stripped.back())) {
+      stripped.pop_back();
+    }
+    copied = position + ids.size();
+  }
+  return stripped.append(text, copied);
+}
+
+}  // namespace
 
 EvidenceCatalog build_evidence_catalog(const ProposalGenerationRequest& request) {
   EvidenceCatalog catalog;
@@ -47,6 +125,43 @@ EvidenceCatalog build_evidence_catalog(const ProposalGenerationRequest& request)
     flush();
   }
   return catalog;
+}
+
+void strip_evidence_markers(nlohmann::json& document) {
+  // This runs on unvalidated output, so skip any other shape and leave the
+  // proposal parser to report it.
+  const auto items = [](nlohmann::json& owner, const char* key) {
+    return owner.is_object() && owner.contains(key) && owner.at(key).is_array()
+               ? &owner.at(key) : nullptr;
+  };
+  const auto strip = [&](nlohmann::json& owner, const char* field) {
+    const auto* citations = items(owner, "citations");
+    if (citations == nullptr || !owner.contains(field) || !owner.at(field).is_string()) {
+      return;
+    }
+    std::set<int> cited;
+    for (const auto& id : *citations) {
+      if (id.is_number_integer()) {
+        cited.insert(id.get<int>());
+      }
+    }
+    owner[field] = without_evidence_markers(owner.at(field).get<std::string>(), cited);
+  };
+
+  if (auto* sections = items(document, "sections")) {
+    for (auto& section : *sections) {
+      if (auto* blocks = items(section, "blocks")) {
+        for (auto& block : *blocks) {
+          strip(block, "text");
+        }
+      }
+    }
+  }
+  if (auto* related_concepts = items(document, "related_concepts")) {
+    for (auto& related : *related_concepts) {
+      strip(related, "reason");
+    }
+  }
 }
 
 domain::ValidationResult resolve_evidence_ids(nlohmann::json& document,
