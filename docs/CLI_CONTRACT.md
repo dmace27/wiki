@@ -3,6 +3,13 @@
 The executable name is `kc` (Knowledge Compiler). Commands use human-readable
 output by default and support `--json` for scripts and the future local UI.
 
+Printed hints and next-step commands start with a bare `kc`, so it must be on
+PATH. `cmake --install BUILD_DIR --prefix PREFIX` installs `PREFIX/bin/kc` and
+`PREFIX/share/kc/migrations/*.sql`; the README uses `~/.local`. The executable
+locates migrations from its own resolved path (not `argv[0]`), so it works when
+started through PATH or a symlink. A development build without that installed
+directory falls back to the source tree's `migrations/`.
+
 Every command accepts:
 
 ```text
@@ -137,7 +144,8 @@ and an `error` with code `checks_failed`.
   `error`; no progress text may appear on standard output. Failed import batches
   include both `result` and `error` to retain per-file outcomes. Invalid proposal
   previews also retain their inspectable result alongside the error.
-- Exit `0`: completed successfully.
+- Exit `0`: completed successfully. `kc --help` and `kc --version` (and
+  `--help` on any subcommand) print to standard output and exit 0.
 - Exit `2`: invalid command arguments or invalid project configuration.
 - Exit `3`: a requested resource does not exist or cannot be used in its current
   state, such as applying a rejected proposal.

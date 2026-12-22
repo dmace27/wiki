@@ -21,6 +21,7 @@ add_executable(kc_tests
   unit/domain_json_tests.cpp
   unit/extraction_adapter_tests.cpp
   unit/id_tests.cpp
+  unit/migration_location_tests.cpp
   unit/proposal_validator_tests.cpp
   unit/schema_fixture_tests.cpp
   unit/sha256_tests.cpp
@@ -163,6 +164,18 @@ add_test(
       -DKC_TEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/cli-search-project
       -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/kc_search_test.cmake
 )
+
+# Install into a temporary prefix and run the installed binary as plain `kc`.
+if(UNIX)
+  add_test(
+    NAME kc_cli_install
+    COMMAND
+      ${CMAKE_COMMAND}
+        -DKC_BUILD_DIR=${PROJECT_BINARY_DIR}
+        -DKC_TEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/cli-install
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/kc_install_test.cmake
+  )
+endif()
 
 # Check the repository's guard against committing personal notes and exports.
 find_package(Git REQUIRED)
