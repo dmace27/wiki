@@ -594,7 +594,7 @@ void persist_success(storage::Database &database, const ProposalRecord &record,
   insert_index.bind_text(1, article_id.value);
   insert_index.bind_text(2, record.proposal.article.title);
   insert_index.bind_text(3, aliases);
-  insert_index.bind_text(4, rendered_content);
+  insert_index.bind_text(4, domain::searchable_text(rendered_content));
   static_cast<void>(insert_index.step());
 }
 
@@ -1283,7 +1283,7 @@ domain::RunId VaultWriter::restore(const domain::RunId& run, const std::string& 
   Statement clear_fts(database.native_handle(),"DELETE FROM article_fts WHERE article_id=?");
   clear_fts.bind_text(1,state.article_id.value); static_cast<void>(clear_fts.step());
   Statement fts(database.native_handle(),"INSERT INTO article_fts(article_id,title,aliases,body) VALUES (?,?,?,?)");
-  fts.bind_text(1,state.article_id.value); fts.bind_text(2,state.title); fts.bind_text(3,state.aliases); fts.bind_text(4,state.after); static_cast<void>(fts.step());
+  fts.bind_text(1,state.article_id.value); fts.bind_text(2,state.title); fts.bind_text(3,state.aliases); fts.bind_text(4,domain::searchable_text(state.after)); static_cast<void>(fts.step());
   Statement marker(database.native_handle(),
       "INSERT INTO file_operations VALUES (?,'restore',?,?)");
   marker.bind_text(1,id.value); marker.bind_text(2,state.article_id.value); marker.bind_text(3,utc_now()); static_cast<void>(marker.step());

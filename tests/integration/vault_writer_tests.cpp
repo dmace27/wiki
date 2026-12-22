@@ -1,6 +1,7 @@
 #include "../test_support.hpp"
 #include "../contract_cases.hpp"
 #include "kc/domain/id.hpp"
+#include "kc/domain/markdown.hpp"
 #include "kc/review/review_service.hpp"
 #include "kc/search/search_index.hpp"
 #include "kc/import/sha256.hpp"
@@ -214,7 +215,7 @@ TEST_CASE(
   CHECK(database.scalar_integer("SELECT COUNT(*) FROM apply_runs") == 1);
   CHECK(database.scalar_integer("SELECT COUNT(*) FROM article_citations") == 3);
   CHECK(database.scalar_integer("SELECT COUNT(*) FROM article_fts") == 1);
-  CHECK(database.scalar_text("SELECT body FROM article_fts") == content);
+  CHECK(database.scalar_text("SELECT body FROM article_fts") == kc::domain::searchable_text(content));
 }
 
 TEST_CASE(
@@ -559,7 +560,7 @@ TEST_CASE("rendered prose and hostile source labels cannot forge links footnotes
   CHECK(content.find("```code```") == std::string::npos);
   CHECK(content.find("_sources/%E8%B3%87%E6%96%99%20%28notes%29/") != std::string::npos);
   CHECK(content.find("#page=3") != std::string::npos);
-  CHECK(content.find("[\\^fake\\]\\: injected") != std::string::npos);
+  CHECK(content.find("\\[^fake\\]: injected") != std::string::npos);
   CHECK(std::filesystem::is_directory(root / "vault" / kc::domain::path_from_utf8("_sources/資料 (notes)")));
 }
 
@@ -647,7 +648,7 @@ TEST_CASE("read-only create preview is deterministic and apply writes exactly th
   const auto applied = writer.apply(fixture.proposal_id);
   CHECK(applied.article_id == preview.article_id);
   CHECK(read_file(root / applied.vault_path) == *preview.after);
-  CHECK(database.scalar_text("SELECT body FROM article_fts") == *preview.after);
+  CHECK(database.scalar_text("SELECT body FROM article_fts") == kc::domain::searchable_text(*preview.after));
 }
 
 TEST_CASE("update preview shows exact removals and preserves metadata and surrounding bytes", "[review-preview]") {
@@ -1019,7 +1020,7 @@ TEST_CASE("termination during updates and restores keeps active history citation
     const bool committed = committed_boundary(point);
     const auto bytes = committed ? next : prior;
     CHECK(read_file(root / first.vault_path) == bytes);
-    CHECK(restarted.scalar_text("SELECT body FROM article_fts") == bytes);
+    CHECK(restarted.scalar_text("SELECT body FROM article_fts") == kc::domain::searchable_text(bytes));
     CHECK(restarted.scalar_text("SELECT content_sha256 FROM articles") == kc::source_import::sha256_text(bytes));
     CHECK(restarted.scalar_integer("SELECT COUNT(*) FROM article_citations") == 3);
     CHECK(restarted.scalar_text("SELECT status FROM proposals WHERE proposal_id="+sql_string(update.value)) ==
@@ -1154,7 +1155,7 @@ TEST_CASE("history restore requires current reviewed bytes and reactivates struc
   CHECK(review.at("diff").get<std::string>().find("-A new user note")!=std::string::npos);
   static_cast<void>(writer.restore(first.apply_run_id,review.at("preview_sha256").get<std::string>()));
   CHECK(read_file(root/first.vault_path)==first_bytes);
-  CHECK(database.scalar_text("SELECT body FROM article_fts")==first_bytes);
+  CHECK(database.scalar_text("SELECT body FROM article_fts")==kc::domain::searchable_text(first_bytes));
   CHECK(database.scalar_text("SELECT current_apply_run_id FROM articles")==first.apply_run_id.value);
   CHECK(database.scalar_integer("SELECT COUNT(*) FROM article_citations")==3);
   CHECK(database.scalar_text("SELECT page_id FROM article_citations LIMIT 1")==fixture.page_id.value);
@@ -1488,7 +1489,7 @@ TEST_CASE("a concurrent project opener reconciles committed cleanup without raci
   kc::test::approve_preview(writer,fixture.proposal_id);
   const auto applied=writer.apply(fixture.proposal_id);
   int status=0; REQUIRE(waitpid(child,&status,0)==child); REQUIRE(WIFEXITED(status)); REQUIRE(WEXITSTATUS(status)==77);
-  CHECK(read_file(root/applied.vault_path)==database.scalar_text("SELECT body FROM article_fts"));
+  CHECK(kc::domain::searchable_text(read_file(root/applied.vault_path))==database.scalar_text("SELECT body FROM article_fts"));
   no_active_artifacts(root);
 }
 #endif

@@ -31,7 +31,7 @@ Every command accepts:
 | `kc proposal revoke` | `PROPOSAL_ID` | Return an unused approval to pending; no vault write. |
 | `kc proposal reject` | `PROPOSAL_ID [--reason TEXT]` | Reject pending or unused approved work; no vault write. |
 | `kc apply` | `PROPOSAL_ID [--allow-overwrite-user-file]` | Atomically write an approved proposal and update citations/search. The flag is required to replace an untracked colliding file. |
-| `kc search` | `QUERY [--limit N]` | Search article title, aliases, and body using local FTS5. |
+| `kc search` | `QUERY [--limit N]` | Search article title, aliases, and readable body text (no frontmatter or Markdown escapes) using local FTS5. |
 | `kc open` | `ARTICLE_ID` | Deferred platform integration to open a vault article in Obsidian. |
 | `kc serve` | `[--port PORT]` | Deferred loopback review/search UI server. |
 
@@ -230,7 +230,8 @@ when empty. Proposal aliases seed creation; subsequent frontmatter aliases are
 user-owned, preserved on update, and read from the completed file for indexing.
 Update proposal aliases are suggestions with no effect on existing metadata.
 Invalid YAML/ambiguous aliases or changed compiler identity abort apply before
-writing. Model text renders literally; the writer supplies links and citations.
+writing. Model text renders as readable literal text with validated inline
+`$...$` math; the writer supplies links and citations.
 Headings, relationships, and reserved markers are validated before proposals
 enter review. See [Markdown metadata and rendering](MARKDOWN_METADATA.md).
 

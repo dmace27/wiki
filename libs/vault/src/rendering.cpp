@@ -151,18 +151,20 @@ std::vector<std::string> article_aliases(const std::string& content,
   }
 }
 
+/// Proposal text uses the readable inline policy (math and emphasis allowed);
+/// titles and source labels stay strictly literal.
 std::string render_managed_content(const domain::ArticleProposal &proposal,
                                    const CitationState &citations) {
   std::ostringstream output;
   bool rendered_related_section = false;
 
   for (const auto &section : proposal.sections) {
-    output << "## " << domain::markdown_literal(section.heading) << "\n\n";
+    output << "## " << domain::markdown_inline(section.heading) << "\n\n";
     for (const auto &block : section.blocks) {
       if (block.kind == domain::BlockKind::bullet) {
         output << "- ";
       }
-      output << domain::markdown_literal(block.text) << citation_references(block.citations) << "\n\n";
+      output << domain::markdown_inline(block.text) << citation_references(block.citations) << "\n\n";
     }
 
     if (section.key == domain::SectionKey::related_concepts) {
@@ -170,7 +172,7 @@ std::string render_managed_content(const domain::ArticleProposal &proposal,
       for (const auto &related : proposal.related_concepts) {
         output << "- [[" << related.title << "]]";
         if (!related.reason.empty()) {
-          output << " — " << domain::markdown_literal(related.reason);
+          output << " — " << domain::markdown_inline(related.reason);
         }
         output << citation_references(related.citations) << "\n";
       }
@@ -185,7 +187,7 @@ std::string render_managed_content(const domain::ArticleProposal &proposal,
     for (const auto &related : proposal.related_concepts) {
       output << "- [[" << related.title << "]]";
       if (!related.reason.empty()) {
-        output << " — " << domain::markdown_literal(related.reason);
+        output << " — " << domain::markdown_inline(related.reason);
       }
       output << citation_references(related.citations) << "\n";
     }
@@ -288,7 +290,7 @@ std::string replace_managed_content(const std::string &existing,
 
 /// Check ownership on the final artifact as well as on incoming fields. A user
 /// prefix/suffix must not introduce an extra ownership marker. Generated text
-/// and source labels are escaped; the managed region must equal that rendering.
+/// and source labels are rendered safely; the managed region must equal that rendering.
 void validate_rendered_article(const std::string& content,
                                const std::string_view start_marker,
                                const std::string_view end_marker,
@@ -358,7 +360,13 @@ RenderedArticle render_article(const domain::ArticleProposal& proposal,
   }
   const auto marker = "<!-- kc:managed:start id=\"" + config.generated_section_id + "\" -->";
   constexpr std::string_view end = "<!-- kc:managed:end -->";
-  const auto managed = render_managed_content(proposal, citations);
+  std::string managed;
+  try {
+    managed = render_managed_content(proposal, citations);
+  } catch (const std::invalid_argument& error) {
+    // Validation normally rejects these first; never write a partial render.
+    throw VaultError(VaultErrorKind::validation_failed, error.what());
+  }
   auto content = existing ? replace_managed_content(*existing, marker, end, managed)
                           : render_new_article(proposal, article_id, marker, end, managed);
   auto aliases = article_aliases(content, article_id, proposal.article.title);

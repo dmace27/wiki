@@ -43,18 +43,62 @@ missing frontmatter is an error, not an invitation to regenerate user metadata.
 
 ## Generated content policy
 
-Proposal text is **plain UTF-8 text**. The writer provides headings, paragraph
-and bullet structure, related-page links, footnote references, and source links.
-ASCII punctuation in model text and source display labels is backslash escaped
-as literal Markdown text. Model Markdown links, wiki links, footnotes, raw HTML,
-autolinks, images, embeds, emphasis, math delimiters, and code fences display as
+Proposal text is **plain UTF-8 text with inline math**. The writer provides
+headings, paragraph and bullet structure, related-page links, footnote
+references, and source links.
+
+A character in model text or a source display label is backslash escaped only
+where it could start Markdown or Obsidian syntax at that position, so a
+sentence such as `Mathematically, P(A|B) = P(A ∩ B) / P(B), so ...` is written
+as is. Escaped are:
+
+| Characters | When |
+| --- | --- |
+| `\` `` ` `` `*` `~` `[` `]` `$` | always (except the markup allowed below) |
+| `-` `+` `>`, `1.` `1)` | at the start of the text (lists, quotes) |
+| `#` | unless it follows a letter or digit (tags, ATX headings) |
+| `_` | unless it is between letters or digits |
+| `==` `%%` | when doubled (highlights, Obsidian comments) |
+| `<` | before a letter, `/`, `!`, or `?` (HTML, comments, autolinks) |
+| `&` | before a letter, digit, or `#` (character references) |
+| `^` | after a space or at the start (block IDs) |
+| `@` | inside an email-like word |
+| `:` `/` `.` | in a `scheme://` or `www.` word (bare-URL autolinks) |
+
+Model Markdown links, wiki links, footnotes, raw HTML, autolinks, images,
+embeds, tags, block IDs, highlights, comments, and code therefore display as
 literal text. They do not create active markup or remote resource requests.
+
+Headings, paragraph and bullet text, and relationship reasons also allow this
+inline markup, which titles, aliases, and source labels do not:
+
+- **Inline math.** `$...$` is LaTeX that Obsidian renders. A pair needs a
+  non-space just inside each `$`, the closing `$` must not be followed by a
+  digit, and `$$` display math is never paired. A `$` that does not pair, such
+  as in `costs $5 and $10`, is written as a literal `\$`; the model writes a
+  literal dollar sign as `\$`. Math is written unescaped, so it is checked:
+  a span is rejected (the proposal is invalid) if it contains `[[`/`]]`,
+  HTML or code, character references, a bare `%` (write `\%`), a URL, or a
+  command that can emit links, HTML attributes, resource requests, or macro
+  definitions (`\href`, `\url`, `\html...`, `\class`, `\style`, `\cssId`,
+  `\require`, `\unicode`, `\def`, `\newcommand`, and similar), or is longer
+  than 1000 bytes.
+- **Emphasis.** `*term*` and `**term**` at word boundaries render as emphasis;
+  their content is escaped as above.
+- **Script tags.** `<sup>k</sup>` and `<sub>1</sub>` with up to 32 letters,
+  digits, spaces, or `+-=.,()` become `$^{k}$` and `$_{1}$`. Any other tag stays
+  literal.
+
+The model is asked to write formulas as inline LaTeX. Models often write
+`\frac` in JSON with one backslash, which decodes as a form feed; the model
+runner restores such commands (form feed or backspace before a letter, and tab,
+line feed, or carriage return before a letter inside math) before validation.
 
 Multiline paragraph/bullet text and relationship reasons are folded into one
 inline text run by trimming and collapsing whitespace. A continuation cannot
 create a heading, list, code fence, HTML block, or footnote definition, and the
 writer's citation stays attached to its entire block. Preserved line breaks,
-formatted math, and model-authored code blocks are not supported by this text
+display math, and model-authored code blocks are not supported by this text
 contract. User-authored Markdown outside the managed region retains its normal
 formatting.
 
@@ -77,8 +121,8 @@ through approval or an already-approved status.
 ## Source links and final article checks
 
 Only the writer constructs source references, from validated citation rows and
-immutable source metadata. Labels are escaped and multiline display names are
-folded. Link targets percent-encode UTF-8 bytes and all characters outside ASCII
+immutable source metadata. Labels are escaped (including `[` and `]`, which
+would end the link text) and multiline display names are folded. Link targets percent-encode UTF-8 bytes and all characters outside ASCII
 letters/digits and `/ - _ . ~`. Spaces, parentheses, brackets, percent signs,
 fragments, and non-ASCII path characters therefore cannot break a target or
 supply a second link. PDF page fragments are appended by the writer.
@@ -89,6 +133,16 @@ that the managed region equals the safe rendering, and refuses user footnote
 definitions that shadow generated page references. Unrelated user additions
 remain byte-identical. No database migration or automatic rewrite of old
 articles is required.
+
+## Search text
+
+The search index stores the article's readable body, not its raw Markdown:
+frontmatter, HTML comments (including the ownership markers), footnote
+references and definitions, block markers, wiki-link and link targets,
+emphasis markers, and escape backslashes are removed, and math is kept as
+written. Title and aliases are indexed in their own columns. Articles applied
+before this change keep their raw index row until their next apply or restore;
+`kc search` cleans those rows when it shows an excerpt.
 
 ## Verification
 

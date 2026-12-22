@@ -15,6 +15,7 @@ add_executable(kc_tests
   integration/review_service_tests.cpp
   integration/project_status_tests.cpp
   integration/search_index_tests.cpp
+  unit/markdown_tests.cpp
   unit/rendered_diff_tests.cpp
   unit/concept_identity_tests.cpp
   unit/blank_page_tests.cpp

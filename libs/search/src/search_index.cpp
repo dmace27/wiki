@@ -2,6 +2,7 @@
 
 #include "kc/domain/json.hpp"
 #include "kc/domain/concept.hpp"
+#include "kc/domain/markdown.hpp"
 #include "kc/domain/path.hpp"
 #include "kc/storage/database.hpp"
 
@@ -167,6 +168,21 @@ std::string literal_fts_query(const std::string_view query) {
   return expression;
 }
 
+/// The first `limit` code points of the readable body. Articles indexed before
+/// the body was cleaned still hold their raw Markdown, which starts with YAML
+/// frontmatter; clean those here so their excerpts read the same way.
+std::string opening_excerpt(const std::string& body, const std::size_t limit = 160U) {
+  const auto text = body.starts_with("---") ? domain::searchable_text(body) : body;
+  std::size_t end = 0;
+  for (std::size_t count = 0; end < text.size() && count < limit; ++count) {
+    ++end;
+    while (end < text.size() && (static_cast<unsigned char>(text[end]) & 0xC0U) == 0x80U) {
+      ++end;
+    }
+  }
+  return text.substr(0, end);
+}
+
 }  // namespace
 
 SearchIndex::SearchIndex(std::filesystem::path project_root)
@@ -203,7 +219,8 @@ std::vector<SearchResult> SearchIndex::search(
         database.native_handle(),
         "SELECT a.article_id, a.title, a.vault_path, "
         "snippet(article_fts, 3, '[', ']', ' ... ', 24), "
-        "bm25(article_fts, 0.0, 10.0, 5.0, 1.0) AS relevance "
+        "bm25(article_fts, 0.0, 10.0, 5.0, 1.0) AS relevance, "
+        "substr(article_fts.body, 1, 3) = '---' AS legacy_body, article_fts.body "
         "FROM article_fts JOIN articles a "
         "ON a.article_id = article_fts.article_id "
         "WHERE article_fts MATCH ?1 AND ?2 "
@@ -219,7 +236,9 @@ std::vector<SearchResult> SearchIndex::search(
       SearchResult result{.article_id = {statement.text(0)},
                           .title = statement.text(1),
                           .vault_path = domain::path_from_utf8(statement.text(2)),
-                          .excerpt = statement.text(3),
+                          .excerpt = statement.real(5) != 0.0
+                                         ? opening_excerpt(statement.text(6))
+                                         : statement.text(3),
                           .relevance = statement.real(4)};
       if (!is_safe_relative(result.vault_path)) {
         throw SearchError(SearchErrorKind::state_error,
@@ -241,7 +260,7 @@ std::vector<SearchResult> SearchIndex::search(
       return results;  // Multi-line free-text queries still use literal FTS.
     }
     Statement identities(database.native_handle(),
-        "SELECT a.article_id, a.title, a.vault_path, substr(f.body, 1, 160) "
+        "SELECT a.article_id, a.title, a.vault_path, f.body "
         "FROM articles a LEFT JOIN article_fts f ON f.article_id = a.article_id "
         "ORDER BY a.article_id");
     std::optional<SearchResult> exact;
@@ -256,7 +275,7 @@ std::vector<SearchResult> SearchIndex::search(
       exact = SearchResult{.article_id = {identities.text(0)},
                            .title = identities.text(1),
                            .vault_path = domain::path_from_utf8(identities.text(2)),
-                           .excerpt = identities.text(3),
+                           .excerpt = opening_excerpt(identities.text(3)),
                            .relevance = 0.0};
       if (!is_safe_relative(exact->vault_path)) {
         throw SearchError(SearchErrorKind::state_error,

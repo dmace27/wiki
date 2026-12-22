@@ -77,3 +77,31 @@ TEST_CASE("search treats punctuation as literals and enforces limits") {
   CHECK_THROWS_AS(index.search("markov", 0U), kc::search::SearchError);
   CHECK_THROWS_AS(index.search("markov", 101U), kc::search::SearchError);
 }
+
+TEST_CASE("search excerpts from articles indexed before body cleaning stay readable") {
+  kc::test::TemporaryDirectory temporary;
+  const auto project_root = temporary.path() / "project";
+  const auto initialized =
+      kc::storage::initialize_project(init_options(project_root));
+  kc::storage::Database database(initialized.state_path);
+  database.execute(
+      "INSERT INTO articles(article_id, title, slug, vault_path, created_at, updated_at) "
+      "VALUES ('art_01J00000000000000000000002', 'Prosecutor Fallacy', "
+      "'prosecutor-fallacy', 'vault/Prosecutor Fallacy.md', "
+      "'2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');");
+  // Older releases indexed the raw file, frontmatter and escapes included.
+  database.execute(
+      "INSERT INTO article_fts(article_id, title, aliases, body) VALUES "
+      "('art_01J00000000000000000000002', 'Prosecutor Fallacy', '', "
+      "'---\nkc_schema: 1\ntitle: \"Prosecutor Fallacy\"\n---\n\n"
+      "# Prosecutor Fallacy\n\n## Definition\n\nIt confuses P\\(A\\|B\\) "
+      "with P\\(B\\|A\\)\\, a common error\\.');");
+
+  kc::search::SearchIndex index(project_root);
+  for (const auto* query : {"Prosecutor Fallacy", "common error"}) {
+    const auto results = index.search(query);
+    REQUIRE(results.size() == 1U);
+    CHECK(results.front().excerpt ==
+          "Prosecutor Fallacy Definition It confuses P(A|B) with P(B|A), a common error.");
+  }
+}
