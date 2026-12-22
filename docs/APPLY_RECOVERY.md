@@ -5,7 +5,8 @@ Stop older compiler processes, then upgrade existing projects with `kc init`
 (migration 007). Pre-upgrade approvals require a fresh preview under the new
 publication-event binding. This task covers file /
 SQLite crash consistency; it does not complete installation, workload limits,
-search rebuilding, or other finish tasks.
+or other finish tasks. Search rebuilding is `kc vault reindex`; see
+[vault maintenance](VAULT_MAINTENANCE.md).
 
 ## Supported workflow
 

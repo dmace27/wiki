@@ -87,6 +87,43 @@ std::string without_evidence_markers(const std::string& text, const std::set<int
   return stripped.append(text, copied);
 }
 
+/// Undo JSON escapes that swallowed a LaTeX command, as in "\frac" -> form feed.
+std::string with_latex_commands(const std::string& text) {
+  std::string repaired;
+  repaired.reserve(text.size());
+  bool in_math = false;
+  for (std::size_t index = 0; index < text.size(); ++index) {
+    const auto character = text[index];
+    const auto next = index + 1U < text.size() ? text[index + 1U] : '\0';
+    if (character == '\\' && next == '$') {
+      repaired += "\\$";
+      ++index;
+      continue;
+    }
+    if (character == '$') {
+      in_math = !in_math;
+    }
+    char letter = '\0';
+    switch (character) {
+      case '\f': letter = 'f'; break;  // \frac
+      case '\b': letter = 'b'; break;  // \beta, \binom
+      // Tabs and line breaks are ordinary whitespace in prose, so only treat
+      // them as \theta, \neq, or \right inside math.
+      case '\t': letter = in_math ? 't' : '\0'; break;
+      case '\n': letter = in_math ? 'n' : '\0'; break;
+      case '\r': letter = in_math ? 'r' : '\0'; break;
+      default: break;
+    }
+    if (letter != '\0' && std::isalpha(static_cast<unsigned char>(next)) != 0) {
+      repaired.push_back('\\');
+      repaired.push_back(letter);
+    } else {
+      repaired.push_back(character);
+    }
+  }
+  return repaired;
+}
+
 }  // namespace
 
 EvidenceCatalog build_evidence_catalog(const ProposalGenerationRequest& request) {
@@ -125,6 +162,26 @@ EvidenceCatalog build_evidence_catalog(const ProposalGenerationRequest& request)
     flush();
   }
   return catalog;
+}
+
+void restore_latex_commands(nlohmann::json& document) {
+  const auto repair = [](nlohmann::json& owner, const char* field) {
+    if (owner.is_object() && owner.contains(field) && owner.at(field).is_string()) {
+      owner[field] = with_latex_commands(owner.at(field).get<std::string>());
+    }
+  };
+  const auto each = [](nlohmann::json& owner, const char* key, const auto& visit) {
+    if (owner.is_object() && owner.contains(key) && owner.at(key).is_array()) {
+      for (auto& item : owner.at(key)) {
+        visit(item);
+      }
+    }
+  };
+  each(document, "sections", [&](nlohmann::json& section) {
+    repair(section, "heading");
+    each(section, "blocks", [&](nlohmann::json& block) { repair(block, "text"); });
+  });
+  each(document, "related_concepts", [&](nlohmann::json& related) { repair(related, "reason"); });
 }
 
 void strip_evidence_markers(nlohmann::json& document) {
@@ -237,9 +294,17 @@ LanguageModelRequest build_concept_prompt(
       "cited block. Repeated section keys are allowed for multiple examples; "
       "each occurrence is rendered in order.\n\n";
   user_prompt +=
-      "All text fields are plain text, not Markdown or HTML. The writer "
-      "escapes markup, creates all source footnotes and related links, and "
-      "folds multiline prose into one paragraph. Headings, aliases, and "
+      "All text fields are plain text, not Markdown or HTML, with one "
+      "exception: in headings, blocks, and related reasons, write every "
+      "formula, variable, and symbol as inline LaTeX between single dollar "
+      "signs, for example $P(A \\mid B) = \\frac{P(A \\cap B)}{P(B)}$ or $x^{k}$. "
+      "Keep each formula on one line with no space just inside the dollar "
+      "signs, never use $$, and write a literal dollar sign as \\$. Copy "
+      "LaTeX that the evidence already contains. Do not use asterisks, "
+      "underscores, or HTML tags such as <sup> for emphasis, exponents, or "
+      "subscripts. The writer renders that math, escapes any other markup, "
+      "creates all source footnotes and related links, and folds multiline "
+      "prose into one paragraph. Headings, aliases, and "
       "related titles must be single lines. Related titles must be portable "
       "page names without []#|^ separators. Never include kc:managed: markers. "
       "Aliases seed new articles only; existing frontmatter aliases are "
@@ -259,6 +324,30 @@ LanguageModelRequest build_concept_prompt(
   }
   user_prompt += "Target:\n" + target.dump(2) + "\n\n";
   user_prompt += "Evidence excerpts:\n" + evidence.dump() + "\n\n";
+
+  // Known articles let the model link to pages that exist (or are awaiting
+  // review) by their exact titles. The compiler canonicalizes near-misses and
+  // adds articles named in cited quotes afterwards; see concept_links.hpp.
+  auto known = nlohmann::json::array();
+  for (const auto& concept_entry : request.known_concepts) {
+    nlohmann::json entry{{"title", concept_entry.title}};
+    if (!concept_entry.aliases.empty()) {
+      entry["aliases"] = concept_entry.aliases;
+    }
+    known.push_back(std::move(entry));
+  }
+  user_prompt += "Known articles:\n" + known.dump() + "\n\n";
+  user_prompt +=
+      "Use related_concepts to link this article to other concepts. List each "
+      "other concept that the evidence connects to the target, such as one it "
+      "builds on, generalizes, or is often confused with. When a known article "
+      "fits, use its exact title, not an alias. You may also name a concept "
+      "that has no article yet; use the short title its own article would "
+      "have. Give a one-sentence reason and cite the excerpts that show the "
+      "connection. Do not list the target itself. If the evidence connects to "
+      "no other concept, return an empty related_concepts array. A "
+      "related_concepts section is optional; when present, the writer puts the "
+      "links below its prose.\n\n";
   user_prompt +=
       "For each block and related concept, put the integer IDs of the "
       "supporting excerpts in its citations array. Choose the smallest set of "

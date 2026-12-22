@@ -99,6 +99,17 @@ Migration `011_blank_pages.sql` allows the `source_pages.text_status` value
 reference. Pages that already failed are not reclassified. Extraction requires
 this migration.
 
+Migration `012_readable_search_bodies.sql` converts `article_fts.body` entries
+that still hold an article's raw Markdown to its readable body text, so
+frontmatter, ownership markers, footnotes, and escapes stop matching searches.
+The SQL calls `kc_searchable_text()`, which the migration runner registers on
+its connection and which wraps `domain::searchable_text`, the conversion apply
+and restore use. Only entries containing an ownership start marker are
+converted; the conversion removes that marker, so no entry is converted twice.
+Article files, titles, aliases, article IDs, and vault paths are unchanged.
+The migration reads only the stored index, never the vault, so an article
+edited in Obsidian since its last apply keeps the text it was applied with.
+
 ## Initial migration
 
 Save this as `migrations/001_initial.sql` when implementation begins.
@@ -237,7 +248,8 @@ CREATE VIRTUAL TABLE article_fts USING fts5(
 
 ## Indexing and lifecycle
 
-- Update `article_fts` only after a successful atomic Markdown write.
+- Update `article_fts` only after a successful atomic Markdown write. Its
+  `body` is `domain::searchable_text` of the article, not the raw Markdown.
 - A proposal is immutable after creation. Create a new proposal rather than
   editing its payload.
 - Extraction corrections update uncited current rows with a new revision/hash;

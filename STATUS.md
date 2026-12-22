@@ -132,22 +132,23 @@ Keep the approval step, but make it one step, not one step per article.
 
 ```sh
 export VCPKG_ROOT="$HOME/.local/share/knowledge-compiler/vcpkg"   # add to ~/.zshrc
-cmake --preset dev && cmake --build --preset dev
-KC="$PWD/build/dev/apps/kc/kc"   # printed hints say "kc"; substitute $KC
+cmake --preset release && cmake --build --preset release
+cmake --install build/release --prefix "$HOME/.local"   # puts kc in ~/.local/bin
+export PATH="$HOME/.local/bin:$PATH"                     # add to ~/.zshrc too
 
-mkdir ~/kc-notes && cd ~/kc-notes && $KC init --vault vault
-$KC doctor                                   # all checks should say ok
+mkdir ~/kc-notes && cd ~/kc-notes && kc init --vault vault
+kc doctor                                    # all checks should say ok
 ollama pull qwen3.8:27b                      # suggestion model; doctor doesn't check it
-$KC import --handwritten "My Notes.pdf"      # typed PDFs/.md/.txt: no flag
-$KC extract SRC_ID                           # blank pages are skipped automatically
-$KC review extraction SRC_ID --export-dir my-notes-review
-$KC review extraction SRC_ID --suggest-dir my-notes-review   # about 22-27 s a page
+kc import --handwritten "My Notes.pdf"       # typed PDFs/.md/.txt: no flag
+kc extract SRC_ID                            # blank pages are skipped automatically
+kc review extraction SRC_ID --export-dir my-notes-review
+kc review extraction SRC_ID --suggest-dir my-notes-review    # about 22-27 s a page
 # Open my-notes-review/review.html. Check highlighted lines first, then the rest.
 # Edit page-NNNN.txt for pages whose suggestion is wrong.
-$KC review extraction SRC_ID --submit-dir my-notes-review --accept-suggestions 2,3
-$KC compile --concept "Topic" --source SRC_ID
-$KC proposal show PRP_ID                     # prints the approve command; swap "kc" for $KC
-$KC apply PRP_ID
+kc review extraction SRC_ID --submit-dir my-notes-review --accept-suggestions 2,3
+kc compile --concept "Topic" --source SRC_ID
+kc proposal show PRP_ID                      # prints the approve command; copy it as is
+kc apply PRP_ID
 ```
 
 Point Obsidian at `~/kc-notes/vault`. Compiling the same concept again with

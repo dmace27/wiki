@@ -10,11 +10,13 @@
 #include <sstream>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <utility>
 
 #if defined(_WIN32)
 #include <process.h>
 #else
+#include <csignal>
 #include <fcntl.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -42,11 +44,22 @@ std::string padded_page_number(const std::uint32_t page_number) {
   return output.str();
 }
 
+std::string seconds_text(const std::chrono::seconds timeout) {
+  return std::to_string(timeout.count()) + " s";
+}
+
 }  // namespace
 
 int LocalCommandRunner::run(
     const std::string_view executable,
     const std::vector<std::string>& arguments) {
+  return run_with_timeout(executable, arguments, std::chrono::seconds{0});
+}
+
+int LocalCommandRunner::run_with_timeout(
+    const std::string_view executable,
+    const std::vector<std::string>& arguments,
+    [[maybe_unused]] const std::chrono::seconds timeout) {
   auto executable_string = std::string(executable);
   std::vector<char*> argument_vector;
   argument_vector.reserve(arguments.size() + 2U);
@@ -77,11 +90,32 @@ int LocalCommandRunner::run(
     _exit(errno == ENOENT ? 127 : 126);
   }
 
+  // The child stays in kc's process group, so Ctrl-C still stops both. With a
+  // limit, poll for exit with a short, growing sleep, and kill the child at
+  // the deadline. The sleep is at most 50 ms, which is small next to OCR time.
+  const auto limited = timeout.count() > 0;
+  const auto deadline = std::chrono::steady_clock::now() + timeout;
+  auto delay = std::chrono::milliseconds{1};
   int status = 0;
-  while (waitpid(process, &status, 0) < 0) {
-    if (errno != EINTR) {
+  for (;;) {
+    const auto waited = waitpid(process, &status, limited ? WNOHANG : 0);
+    if (waited == process) {
+      break;
+    }
+    if (waited < 0) {
+      if (errno == EINTR) {
+        continue;
+      }
       return 126;
     }
+    if (std::chrono::steady_clock::now() >= deadline) {
+      static_cast<void>(kill(process, SIGKILL));
+      while (waitpid(process, &status, 0) < 0 && errno == EINTR) {
+      }
+      return command_timed_out_status;
+    }
+    std::this_thread::sleep_for(delay);
+    delay = std::min(delay * 2, std::chrono::milliseconds{50});
   }
   if (WIFEXITED(status)) {
     return WEXITSTATUS(status);
@@ -96,10 +130,12 @@ int LocalCommandRunner::run(
 PopplerPdfAdapter::PopplerPdfAdapter(
     std::shared_ptr<CommandRunner> command_runner,
     std::string renderer_executable,
-    std::string text_executable)
+    std::string text_executable,
+    const PopplerTimeouts timeouts)
     : command_runner_(std::move(command_runner)),
       renderer_executable_(std::move(renderer_executable)),
-      text_executable_(std::move(text_executable)) {
+      text_executable_(std::move(text_executable)),
+      timeouts_(timeouts) {
   if (!command_runner_) {
     throw AdapterError("Poppler adapter requires a command runner");
   }
@@ -114,7 +150,14 @@ std::vector<RenderedPage> PopplerPdfAdapter::render_pages(
   const auto output_prefix = output_directory / "page";
   const std::vector<std::string> arguments{
       "-png", "-r", "150", pdf_path.string(), output_prefix.string()};
-  const auto status = command_runner_->run(renderer_executable_, arguments);
+  const auto status = command_runner_->run_with_timeout(
+      renderer_executable_, arguments, timeouts_.render);
+  if (status == command_timed_out_status) {
+    throw AdapterError(
+        "Poppler page rendering (pdftoppm) timed out after " +
+        seconds_text(timeouts_.render) +
+        "; the PDF may be damaged, or too large to render in that time");
+  }
   if (status != 0) {
     throw AdapterError(
         "Poppler page rendering failed with exit code " +
@@ -174,7 +217,10 @@ std::optional<std::string> PopplerPdfAdapter::extract_native_text(
   const std::vector<std::string> arguments{
       "-f", page, "-l", page, "-layout", "-enc", "UTF-8",
       pdf_path.string(), output_path.string()};
-  if (command_runner_->run(text_executable_, arguments) != 0 ||
+  // A failure or timeout returns no native text, so the page falls back to
+  // OCR instead of failing; see PopplerTimeouts.
+  if (command_runner_->run_with_timeout(text_executable_, arguments,
+                                        timeouts_.page_text) != 0 ||
       !std::filesystem::is_regular_file(output_path)) {
     return std::nullopt;
   }
@@ -184,10 +230,12 @@ std::optional<std::string> PopplerPdfAdapter::extract_native_text(
 TesseractOcrProvider::TesseractOcrProvider(
     std::string language,
     std::shared_ptr<CommandRunner> command_runner,
-    std::string executable)
+    std::string executable,
+    const std::chrono::seconds timeout)
     : language_(std::move(language)),
       command_runner_(std::move(command_runner)),
-      executable_(std::move(executable)) {
+      executable_(std::move(executable)),
+      timeout_(timeout) {
   if (language_.empty()) {
     throw AdapterError("Tesseract language must not be empty");
   }
@@ -210,7 +258,14 @@ OcrResult TesseractOcrProvider::recognize(
   std::filesystem::remove(output_path, ignored);
   const std::vector<std::string> arguments{
       image_path.string(), output_base.string(), "-l", language_, "--psm", "6"};
-  const auto status = command_runner_->run(executable_, arguments);
+  const auto status =
+      command_runner_->run_with_timeout(executable_, arguments, timeout_);
+  if (status == command_timed_out_status) {
+    return {
+        .succeeded = false,
+        .error_message =
+            "Tesseract OCR timed out after " + seconds_text(timeout_)};
+  }
   if (status != 0) {
     return {
         .succeeded = false,

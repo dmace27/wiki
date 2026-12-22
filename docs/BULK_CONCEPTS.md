@@ -103,8 +103,19 @@ exit 2 (`invalid_input`).
 exclude `--concept`, `--source`, and `--regenerate`.
 
 - The list must have been made from the source's **latest version**. If it
-  wasn't, compile fails with exit 3 (`invalid_state`) before any model call.
-  Run `kc concepts` again.
+  wasn't, compile fails with exit 3 (`stale_concept_list`) before any model
+  call. Run `kc concepts` again.
+- Every concept's compile is **pinned to that version**
+  (`CompileOptions::source_version_id`). The version check and the page
+  selection run in one read transaction, so a concept's page numbers are
+  never applied to another version's pages. Suppose a revision is imported
+  during the batch, either between two concepts or while the model is writing
+  one. Then that concept fails, no proposal is created from the new version,
+  and the remaining concepts are `not_attempted`. The command exits 3 with
+  code `stale_concept_list` and names both versions. Proposals made before the
+  change stay pending and cite only the old version. Discovery is pinned the
+  same way: if the source changes before it finishes, it fails with
+  `stale_concept_list` instead of reporting a mixed result.
 - `--all-from` compiles nothing unless every discovery window succeeded, so a
   partial list never silently drops concepts.
 - Each concept is compiled on its own by the ordinary compiler, restricted to
@@ -123,7 +134,8 @@ Progress goes to stderr. JSON `result` has `source_id`, `source_version_id`,
 `discovery` (the concept list for `--all-from`, otherwise null), and `concepts`.
 Each concept entry has `title`, `outcome` (`proposed`, `already_open`, `failed`,
 or `not_attempted`), `proposal_id`, `operation`, `selected_page_count`, and
-`error` (`code` and `message`, or null). If any concept failed or was not
+`error` (`code` and `message`, or null). If the source changed, `ok` is false
+with code `stale_concept_list`. If any other concept failed or was not
 attempted, `ok` is false with code `batch_incomplete`, and the exit code is the
 highest per-concept code (4 for `not_attempted`). Proposals that succeeded stay
 pending.
@@ -196,10 +208,13 @@ exit code.
   ("Committee"). Curating the list is expected.
 - There is no semantic merging of synonyms beyond the model reusing a known
   title.
-- If rendering one article starts to depend on other articles (for example,
-  links to existing titles), applying one article in a batch can change a later
-  article's preview. That later apply then fails with `validation_failed`, the
-  batch stops safely, and you preview and approve again.
+- Links between articles (`related_concepts`, see
+  [concept identity](CONCEPT_IDENTITY.md#links-between-articles)) come only
+  from each approved proposal. Applying one article in a batch never changes
+  another article's preview or invalidates its approval. Compile offers the
+  model the titles of pending and approved create proposals as well as applied
+  articles. Because of that, concepts compiled in one batch can link to each
+  other before any of them is applied.
 
 ## Possible later work
 
@@ -210,11 +225,6 @@ smoother:
   and others still approved. A batch journal could make the whole batch apply
   or roll back as one unit. Today, rerunning `apply --all-approved` after
   fixing the problem continues the batch.
-- **Order-independent rendering in batches.** If articles start linking to
-  existing titles (feat/article-links), apply could rebuild later previews
-  against the articles applied just before them. It could also apply in an
-  order that keeps the approved tokens valid, instead of stopping with
-  `validation_failed`.
 - **Skip updates that add nothing.** `compile --all-from` proposes an update
   for every concept that already has an article. It could skip a concept when
   every discovered page is already cited by its article, or offer a
@@ -247,7 +257,8 @@ smoother:
 - known-title prompts, update and already-open actions, and audit rows;
 - failed and invalid windows;
 - page-restricted evidence and safe reruns;
-- stale source versions;
+- stale source versions, including a revision imported between two batch
+  items, during generation, and during discovery;
 - giving up after model failures;
 - stale and changed batch tokens approving nothing;
 - collisions being excluded;

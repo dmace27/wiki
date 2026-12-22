@@ -121,6 +121,72 @@ SQLite `unicode61 remove_diacritics 2`; it may return accent-insensitive or
 punctuation-separated matches for distinct concepts. Such retrieval matches
 never merge identities or redirect updates. Invalid UTF-8 queries are rejected.
 
+## Links between articles
+
+Articles link to each other through the proposal's `related_concepts`. This
+uses the identity rules above; it never merges or renames concepts.
+
+**Known concepts.** `kc compile` sends the model the title and aliases of every
+applied article and every pending or approved `create_article` proposal,
+excluding the target. Including proposals lets concepts compiled one after
+another link before any of them is applied. Concepts named in the selected
+evidence come first, then the rest by title, up to 200 entries. The prompt asks
+the model to choose related concepts from the evidence, to use exact known
+titles, to give a reason, and to cite the excerpts that show the connection.
+
+**Normalization.** After the proposal passes citation validation, and before
+an update's approved content is merged in, the compiler:
+
+1. replaces a related title that names a known concept with that concept's
+   exact title. It checks the identity key, then aliases, then the
+   punctuation-insensitive lexical form (`Bayes Rule` → `Bayes' Rule`). A name
+   that two known concepts share is left unchanged, so it stays an
+   unresolved link rather than a guess;
+2. removes entries for the target concept itself;
+3. merges entries for the same concept, combining citations and keeping the
+   first nonempty reason; and
+4. adds a known concept the model left out when one of the article's cited
+   quotes names it by title, or by an alias that resolves to that concept
+   alone under the order in step 1. An alias that two concepts share, or one
+   equal to another concept's title, adds no link by itself; a quote that also
+   names one of them by title links only that one. The new entry has an empty
+   reason, and its citations are those quotes. An update does not add a
+   concept that its approved article already relates to.
+
+Every step copies citations that already passed validation, so no link is
+uncited.
+
+**Rendering.** Related concepts render as `- [[Title]] — reason [^page]`,
+under the model's `related_concepts` section when it wrote one, or else under
+a `## Related concepts` heading. With no related concepts there is no heading.
+In generated paragraphs and bullets, the first mention of each related concept,
+matched like the lexical form above, becomes `[[Title]]`, or
+`[[Title|shown text]]` when the wording differs. The link is written inside
+the readable Markdown rendering (see
+[Markdown metadata](MARKDOWN_METADATA.md#generated-content-policy)), so text
+around it keeps its usual escaping. A mention inside `$...$` math, a converted
+`<sup>`/`<sub>` tag, or a URL-like word is never linked, a link never crosses
+an emphasis marker, and a mention joined to a neighbour by a markup character
+such as `_` or `#` stays plain; a later mention is linked instead. Longer
+titles are matched first; headings, reasons, citations, and the article's own
+title are never linked, and each concept is linked once per article. Links come only from the
+approved proposal, so applying another article never changes this article's
+preview or invalidates its approval token.
+
+**Unresolved links.** A related concept with no article is kept as a link.
+Obsidian shows it as unresolved, and it resolves when that concept is compiled,
+because new articles are named `<title>.md`. Links into an existing article
+are not added retroactively: the earlier article links back after its next
+update, and Obsidian's backlinks pane shows the reverse link meanwhile.
+
+**Moved and renamed files.** Links use the article's title, not its path, so
+moving an article to another vault folder keeps them working. Run
+[`kc vault reindex`](VAULT_MAINTENANCE.md) afterwards; it also makes aliases
+edited in Obsidian available to later compiles. Do not rename an article's
+file: new `[[Title]]` links would not find it, and Obsidian's automatic link
+updates would edit other articles' managed sections, which
+`kc vault check` reports as `managed_section_changed`.
+
 ## Concept discovery
 
 `kc concepts` merges model-suggested titles with these same rules and nothing

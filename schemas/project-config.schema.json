@@ -105,6 +105,10 @@
                   "type": "integer",
                   "minimum": 1,
                   "maximum": 2147483647
+                },
+                "vision_model": {
+                  "type": "string",
+                  "minLength": 1
                 }
               },
               "additionalProperties": false

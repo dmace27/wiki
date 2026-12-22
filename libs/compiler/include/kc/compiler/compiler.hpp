@@ -29,6 +29,11 @@ struct CompileOptions {
   /// match, because concept discovery found the concept there. Bulk compile
   /// uses this so a concept never receives the whole notebook.
   std::vector<std::uint32_t> page_numbers;
+  /// Require the one source in `source_ids` to still be at this version when
+  /// evidence is selected, or fail with `invalid_state`. Bulk compile pins the
+  /// version its concept list was made from, so page numbers found in one
+  /// version are never applied to another.
+  std::optional<domain::SourceVersionId> source_version_id;
 };
 
 /// Durable identifiers returned after a pending proposal is committed.
@@ -207,6 +212,9 @@ class Compiler {
   /// Ask the model which concepts the source's eligible pages cover, one
   /// window at a time, then merge them by identity and resolve each against
   /// existing articles and open proposals. Writes only model-run audit rows.
+  /// The pages and the reported `source_version_id` come from one read; if the
+  /// source gets a new version before discovery finishes, this throws
+  /// `invalid_state` instead of reporting a mixed result.
   /// A failed window is reported and does not stop later windows.
   [[nodiscard]] ConceptDiscoveryResult discover_concepts(
       const domain::SourceId& source_id,
@@ -215,8 +223,12 @@ class Compiler {
   /// Compile each concept on its own from its pages of `source_id`, creating
   /// one pending proposal per concept. Concepts with an open proposal are
   /// skipped, so an interrupted run can be repeated. One failure never stops
-  /// the others. When `expected_version` is set and is no longer the latest
-  /// source version, throws `invalid_state` before any model call.
+  /// the others, except a source change: every compile is pinned to
+  /// `expected_version` (default: the latest version when the batch starts).
+  /// If it is not the latest before the first concept, this throws
+  /// `invalid_state` before any model call. If the source changes during the
+  /// batch, the affected concept fails with `invalid_state`, no proposal is
+  /// created from the new version, and later concepts are `not_attempted`.
   [[nodiscard]] std::vector<BulkCompileItem> compile_concepts(
       const domain::SourceId& source_id, const std::vector<ConceptCandidate>& concepts,
       const std::optional<domain::SourceVersionId>& expected_version = std::nullopt,

@@ -125,8 +125,9 @@ A rejected/superseded/applied proposal remains available for historical
 inspection, but its preview is not approvable. Malformed payloads, unsafe paths,
 invalid YAML/markers, changed bases, corrupt/missing sources/images, unreviewed
 cited pages, mismatched normalized citations, and stale captured evidence are
-reported before approval. The renderer continues the literal Markdown policy
-from task 4; model/source text cannot supply its own footnotes or ownership.
+reported before approval, as is unsafe inline math. The renderer follows the
+[Markdown content policy](MARKDOWN_METADATA.md#generated-content-policy);
+model/source text cannot supply its own footnotes or ownership.
 
 ## Inspect, open, accept, and correct extraction text
 
@@ -246,21 +247,46 @@ easy to miss.
 
 `review.html` in the same folder shows each page image beside its suggestion.
 It is a local file that loads nothing from the network, and every run rewrites
-it. It highlights lines to check first: those with a digit or a comparison sign
-(`<`, `>`, `≤`, `≥`, `≠`) that the OCR draft does not have at that place, along
-with what OCR read there. OCR garbles words but rarely invents a number, so a
-number only the model has deserves a look. The terminal prints the count for
-each new page, and JSON lists the lines.
+it. It highlights lines to check first, each with the reason and what OCR read
+there:
 
-- A highlighted line is often correct, because OCR also misses numbers.
-- A line without a highlight can still be wrong. Changed words, letters, and
-  other symbols, a wrong `1`, and missing lines are not detected. OCR loses the
-  `1` in most fractions, so checking it would highlight far more correct lines.
+- **A number or sign OCR did not read.** The line has a digit or a comparison
+  sign (`<`, `>`, `≤`, `≥`, `≠`) that the OCR draft does not have at that
+  place. OCR garbles words but rarely invents a number.
+- **Symbols in the other order.** Two symbols around a separator whose order
+  matters, such as `|` or `-`, fit what OCR read better when swapped. This
+  catches the `P(A_1|A_2)` swap above. Pairs around commas, `\cap`, or `+` are
+  not checked, because their order does not change the meaning.
+- **A word OCR read nothing like.** A word of four or more letters, outside
+  math, has nothing similar where OCR read that line.
+- **A line that may be missing.** OCR read a line of several words, and almost
+  none of them appear in the suggestion around that place. The OCR line is shown
+  after the suggestion line it would follow.
+
+The terminal prints the count for each new page, and JSON lists the lines.
+
+- A highlighted line is often correct, because OCR also misses numbers and
+  garbles words badly enough to match nothing. On a 58-page Goodnotes export
+  about a quarter of the lines are highlighted.
+- A line without a highlight can still be wrong. Small changes to words and
+  symbols, a wrong `1`, and missing lines that OCR also garbled are not
+  detected. OCR loses the `1` in most fractions, so checking it would highlight
+  far more correct lines.
+- A page with far more text than a handwritten page can hold, such as when the
+  model repeats itself, is compared only in part. Very long lines are then
+  checked for numbers and signs only. Above 64 KiB of text, or with too many
+  lines, the page is not compared at all. `review.html` and the terminal say so,
+  because no highlights on such a page does not mean it is correct.
 - To check a folder from an earlier version, run `--suggest-dir` on it again.
   Pages that already have a suggestion do not use the model.
 
-- The default model is `qwen3.8:27b`. Choose another vision model with
-  `--suggest-model NAME`. The compile model in `kc.json` is not used.
+- The model is `providers.llm.ollama.vision_model` in `kc.json`, by default
+  `qwen3.8:27b`. `--suggest-model NAME` overrides it for one run. The compile
+  model (`providers.llm.ollama.model`) is not used. `kc doctor` warns when the
+  vision model is not pulled.
+- `kc status` follows this folder: after `--export-dir` it prints the
+  `--suggest-dir` command for a handwritten source, then the `--submit-dir`
+  command, and `kc compile` once every page is submitted.
 - Pages run one at a time, and each result is saved when it finishes. Run the
   command again after an interruption or failure to fill in missing pages.
 - Reviewed pages, drafts you edited, and existing suggestions are skipped.

@@ -19,10 +19,12 @@
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -76,6 +78,9 @@ struct Script {
   std::deque<std::string> discovery_replies;
   std::vector<std::string> discovery_prompts;
   std::vector<std::string> compile_prompts;
+  /// Runs inside the next model call, then is cleared: simulates work done
+  /// by another process while the model is generating.
+  std::function<void()> during_generation;
 };
 
 /// Answers discovery from the script, and answers compile with a proposal
@@ -88,6 +93,7 @@ class ScriptedModel final : public kc::models::LanguageModel {
 
   [[nodiscard]] kc::models::LanguageModelResponse generate(
       const kc::models::LanguageModelRequest& request) override {
+    if (auto hook = std::exchange(script_->during_generation, {})) hook();
     if (request.system_prompt.find("concept discovery stage") != std::string::npos) {
       script_->discovery_prompts.push_back(request.user_prompt);
       REQUIRE_FALSE(script_->discovery_replies.empty());
@@ -137,14 +143,43 @@ struct Fixture {
     const auto imported = kc::source_import::SourceImporter(root).import_file(pdf);
     source_id = imported.source.source_id;
     version_id = imported.version.source_version_id;
-    kc::extraction::Extractor extractor(
-        root,
-        std::make_unique<FakePdfAdapter>(std::vector<std::string>{
-            "Page one defines a Markov chain as a memoryless process.\n",
-            "Page two finds the stationary distribution of a chain.\n",
-            "Page three is unreviewed and mentions Bayes.\n"}),
-        std::make_unique<UnusedOcr>());
+    extract({"Page one defines a Markov chain as a memoryless process.\n",
+             "Page two finds the stationary distribution of a chain.\n",
+             "Page three is unreviewed and mentions Bayes.\n"});
+  }
+
+  void extract(std::vector<std::string> pages) const {
+    kc::extraction::Extractor extractor(root, std::make_unique<FakePdfAdapter>(std::move(pages)),
+                                        std::make_unique<UnusedOcr>());
     static_cast<void>(extractor.extract(source_id, false, {.page_numbers = {3}}));
+  }
+
+  /// Import and extract a new revision whose pages are in a different order,
+  /// so the old list's page numbers point at the wrong concepts. Returns the
+  /// new version's ID.
+  [[nodiscard]] kc::domain::SourceVersionId revise() const {
+    const auto pdf = temporary.path() / "notes-revised.pdf";
+    write_file(pdf, "%PDF fake bulk fixture, revised");
+    const auto revised = kc::source_import::SourceImporter(root).import_file(pdf, {.source_id = source_id});
+    extract({"Revised page one now covers the stationary distribution.\n",
+             "Revised page two now covers the Markov chain.\n",
+             "Revised page three is unreviewed.\n"});
+    return revised.version.source_version_id;
+  }
+
+  /// Proposals citing any page of `version`.
+  [[nodiscard]] int proposals_citing(const kc::domain::SourceVersionId& version) const {
+    kc::storage::Database database(root / ".knowledge-compiler/state.sqlite");
+    sqlite3_stmt* raw = nullptr;
+    REQUIRE(sqlite3_prepare_v2(database.native_handle(),
+                               "SELECT COUNT(DISTINCT c.proposal_id) FROM proposal_citations c "
+                               "JOIN source_pages p ON p.page_id = c.page_id WHERE p.source_version_id = ?",
+                               -1, &raw, nullptr) == SQLITE_OK);
+    sqlite3_bind_text(raw, 1, version.value.c_str(), -1, SQLITE_TRANSIENT);
+    REQUIRE(sqlite3_step(raw) == SQLITE_ROW);
+    const auto count = sqlite3_column_int(raw, 0);
+    sqlite3_finalize(raw);
+    return count;
   }
 
   [[nodiscard]] kc::compiler::Compiler compiler() const {
@@ -403,4 +438,94 @@ TEST_CASE("batches exclude collisions and batch apply stops at the first failure
   REQUIRE(resumed.size() == 2U);
   CHECK(resumed[0].outcome == kc::vault::BatchApplyOutcome::applied);
   CHECK(resumed[1].outcome == kc::vault::BatchApplyOutcome::applied);
+}
+
+TEST_CASE("a revision imported between batch items stops the batch without using it", "[bulk]") {
+  Fixture fixture;
+  auto compiler = fixture.compiler();
+  std::optional<kc::domain::SourceVersionId> revised;
+  const auto items = compiler.compile_concepts(
+      fixture.source_id,
+      {{"Markov Chains", {1}}, {"Stationary Distribution", {2}}, {"Limiting Behavior", {2}}},
+      fixture.version_id, [&](const kc::compiler::BulkCompileItem& item) {
+        // Another process revises the notes right after the first concept.
+        if (!revised && item.outcome == kc::compiler::BulkCompileOutcome::proposed) {
+          revised = fixture.revise();
+        }
+      });
+  REQUIRE(revised);
+  REQUIRE(items.size() == 3U);
+  CHECK(items[0].outcome == kc::compiler::BulkCompileOutcome::proposed);
+  CHECK(items[1].outcome == kc::compiler::BulkCompileOutcome::failed);
+  CHECK(items[1].error_kind == kc::compiler::CompilerErrorKind::invalid_state);
+  CHECK(items[1].error.find("kc concepts") != std::string::npos);
+  CHECK(items[1].error.find(revised->value) != std::string::npos);
+  CHECK(items[2].outcome == kc::compiler::BulkCompileOutcome::not_attempted);
+  // Only the first concept reached the model, and nothing cites the revision.
+  CHECK(fixture.script->compile_prompts.size() == 1U);
+  CHECK(fixture.proposals_citing(*revised) == 0);
+  CHECK(fixture.proposals_citing(fixture.version_id) == 1);
+  CHECK(kc::review::ReviewService(fixture.root).list_proposals().size() == 1U);
+
+  // Rerunning the old list is refused before any model call.
+  try {
+    static_cast<void>(compiler.compile_concepts(fixture.source_id, {{"Limiting Behavior", {2}}},
+                                                fixture.version_id));
+    FAIL("a stale list must be refused");
+  } catch (const kc::compiler::CompilerError& error) {
+    CHECK(error.kind() == kc::compiler::CompilerErrorKind::invalid_state);
+  }
+  CHECK(fixture.script->compile_prompts.size() == 1U);
+}
+
+TEST_CASE("a revision imported while the model generates publishes no proposal", "[bulk]") {
+  Fixture fixture;
+  auto compiler = fixture.compiler();
+  std::optional<kc::domain::SourceVersionId> revised;
+  fixture.script->during_generation = [&] { revised = fixture.revise(); };
+  const auto items = compiler.compile_concepts(
+      fixture.source_id, {{"Markov Chains", {1}}, {"Limiting Behavior", {2}}}, fixture.version_id);
+  REQUIRE(revised);
+  CHECK(items[0].outcome == kc::compiler::BulkCompileOutcome::failed);
+  CHECK(items[0].error_kind == kc::compiler::CompilerErrorKind::invalid_state);
+  CHECK(items[1].outcome == kc::compiler::BulkCompileOutcome::not_attempted);
+  CHECK(fixture.proposals_citing(*revised) == 0);
+  CHECK(kc::review::ReviewService(fixture.root).list_proposals().empty());
+}
+
+TEST_CASE("a single pinned compile refuses another version's pages", "[bulk]") {
+  Fixture fixture;
+  auto compiler = fixture.compiler();
+  const auto revised = fixture.revise();
+  CHECK_THROWS_AS(compiler.select_evidence({.concept_title = "Markov Chains",
+                                            .source_ids = {fixture.source_id},
+                                            .page_numbers = {1},
+                                            .source_version_id = fixture.version_id}),
+                  kc::compiler::CompilerError);
+  const auto pages = compiler.select_evidence({.concept_title = "Markov Chains",
+                                               .source_ids = {fixture.source_id},
+                                               .page_numbers = {2},
+                                               .source_version_id = revised});
+  REQUIRE(pages.size() == 1U);
+  CHECK(pages.front().source_version_id == revised);
+}
+
+TEST_CASE("discovery never reports one version's pages under another version", "[bulk]") {
+  Fixture fixture;
+  auto compiler = fixture.compiler();
+  fixture.script->discovery_replies.push_back(
+      discovery_reply({{{"title", "Markov Chains"}, {"pages", {1}}}}));
+  fixture.script->during_generation = [&] { static_cast<void>(fixture.revise()); };
+  try {
+    static_cast<void>(compiler.discover_concepts(fixture.source_id));
+    FAIL("discovery across a revision must fail");
+  } catch (const kc::compiler::CompilerError& error) {
+    CHECK(error.kind() == kc::compiler::CompilerErrorKind::invalid_state);
+  }
+  // Discovering again reads and names the new version consistently.
+  fixture.script->discovery_replies.push_back(
+      discovery_reply({{{"title", "Markov Chains"}, {"pages", {2}}}}));
+  const auto result = compiler.discover_concepts(fixture.source_id);
+  CHECK(result.source_version_id != fixture.version_id);
+  CHECK(fixture.script->discovery_prompts.back().find("Revised page two") != std::string::npos);
 }

@@ -3,7 +3,9 @@
 
 Covers `kc concepts --out`, `compile --concepts-file` and `--all-from`,
 `proposal preview --all-pending --review-file`, `proposal approve --all-pending`,
-and `apply --all-approved`, including a stale batch token. Uses only Python's
+and `apply --all-approved`, including a stale batch token, links between
+articles compiled in one batch, safe retries, and a concept list made stale by
+a new source revision. Uses only Python's
 standard library, disposable projects, and no real Ollama service.
 """
 
@@ -19,6 +21,7 @@ DISCOVERY = {"concepts": [
     {"title": "Markov Chains", "pages": [1]},
     {"title": "markov  chains", "pages": [1]},
     {"title": "Stationary Distribution", "pages": [1]},
+    {"title": "Memoryless Property", "pages": [1]},
     {"title": "P(A|B)", "pages": [1]},
 ]}
 
@@ -37,6 +40,7 @@ class ModelHandler(BaseHTTPRequestHandler):
             content = DISCOVERY
         else:
             target = json.loads(user.split("Target:\n", 1)[1].split("\n\nEvidence excerpts:", 1)[0])
+            known = json.loads(user.split("Known articles:\n", 1)[1].split("\n\n", 1)[0])
             article = {"title": target["concept"], "slug": target["slug"], "aliases": []}
             content = {
                 "schema_version": 1,
@@ -45,7 +49,9 @@ class ModelHandler(BaseHTTPRequestHandler):
                 "sections": [{"key": "working_explanation", "heading": "Explanation",
                               "blocks": [{"kind": "paragraph", "text": "The notes explain it.",
                                           "citations": [1]}]}],
-                "related_concepts": [],
+                # Relate to every known article, as a model choosing links would.
+                "related_concepts": [{"title": entry["title"], "reason": "The notes connect them.",
+                                      "citations": [1]} for entry in known],
             }
         body = json.dumps({"done": True, "message": {"content": json.dumps(content)}}).encode()
         self.send_response(200)
@@ -81,7 +87,8 @@ def run_smoke(executable: Path, project: Path, base_url: str):
 
     concept_file = project / "concepts.json"
     found = invoke("concepts", source_id, "--out", str(concept_file))["result"]
-    assert [c["title"] for c in found["concepts"]] == ["Markov Chains", "Stationary Distribution"], found
+    titles = ["Markov Chains", "Stationary Distribution", "Memoryless Property"]
+    assert [c["title"] for c in found["concepts"]] == titles, found
     assert [s["title"] for s in found["skipped"]] == ["P(A|B)"], found
     assert json.loads(concept_file.read_text()) == found
     # The list is never overwritten: it may hold the user's edits.
@@ -89,19 +96,22 @@ def run_smoke(executable: Path, project: Path, base_url: str):
                   expected_status=2)["error"]["code"] == "invalid_input"
 
     compiled = invoke("compile", "--concepts-file", str(concept_file))["result"]["concepts"]
-    assert [c["outcome"] for c in compiled] == ["proposed", "proposed"], compiled
-    # Rerunning is safe: open proposals are skipped.
+    assert [c["outcome"] for c in compiled] == ["proposed"] * 3, compiled
+    # Rerunning is safe: open proposals are skipped, and the model is not asked.
     rerun = invoke("compile", "--all-from", source_id)["result"]["concepts"]
-    assert [c["outcome"] for c in rerun] == ["already_open", "already_open"], rerun
+    assert [c["outcome"] for c in rerun] == ["already_open"] * 3, rerun
 
     review_file = project / "review.md"
     batch = invoke("proposal", "preview", "--all-pending", "--review-file", str(review_file))["result"]
-    assert len(batch["proposals"]) == 2 and not batch["excluded"], batch
+    assert len(batch["proposals"]) == 3 and not batch["excluded"], batch
     review = review_file.read_text()
     assert "# Pending proposals" in review and batch["batch_sha256"] in review
+    # Concepts compiled later in the batch link to earlier ones still pending.
+    stationary = next(p for p in batch["proposals"] if "Stationary" in p["destination"])
+    assert "[[Markov Chains]]" in stationary["after"], stationary["after"]
 
     # A change after review (a reject) makes the token stale; nothing is approved.
-    rejected = compiled[1]["proposal_id"]
+    rejected = compiled[2]["proposal_id"]
     invoke("proposal", "reject", rejected)
     stale = invoke("proposal", "approve", "--all-pending", "--preview", batch["batch_sha256"],
                    expected_status=5)
@@ -111,15 +121,29 @@ def run_smoke(executable: Path, project: Path, base_url: str):
 
     batch = invoke("proposal", "preview", "--all-pending")["result"]
     approved = invoke("proposal", "approve", "--all-pending", "--preview", batch["batch_sha256"])["result"]
-    assert approved["proposal_ids"] == [compiled[0]["proposal_id"]], approved
+    assert approved["proposal_ids"] == [compiled[0]["proposal_id"], compiled[1]["proposal_id"]], approved
 
     applied = invoke("apply", "--all-approved")["result"]["proposals"]
-    assert [p["outcome"] for p in applied] == ["applied"], applied
-    assert (project / applied[0]["vault_path"]).is_file()
+    assert [p["outcome"] for p in applied] == ["applied", "applied"], applied
+    article = (project / applied[1]["vault_path"]).read_text()
+    assert "[[Markov Chains]]" in article, article
+    # Applying again is a no-op; applied proposals are no longer approved.
+    assert invoke("apply", "--all-approved")["result"]["proposals"] == []
 
-    # After apply, discovery reports the existing article as an update.
+    # After apply, discovery reports the existing articles as updates.
     again = invoke("concepts", source_id)["result"]["concepts"]
-    assert [c["action"] for c in again] == ["update", "create"], again
+    assert [c["action"] for c in again] == ["update", "update", "create"], again
+
+    # A new revision makes the saved list stale: compile stops before any model
+    # call and creates no proposal from the new version.
+    revised = project / "notes-revised.txt"
+    revised.write_text("Revised notes about the stationary distribution only.\n")
+    invoke("import", "--source", source_id, str(revised))
+    invoke("extract", source_id)
+    before = invoke("proposal", "list")["result"]["proposals"]
+    refused = invoke("compile", "--concepts-file", str(concept_file), expected_status=3)
+    assert refused["error"]["code"] == "stale_concept_list", refused
+    assert invoke("proposal", "list")["result"]["proposals"] == before
 
 
 def main():
