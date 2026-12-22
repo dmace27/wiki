@@ -476,6 +476,24 @@ std::string read_file(const std::filesystem::path &path) {
   return content;
 }
 
+/// Replace an article's search entry. Apply and restore both index through
+/// here, and migration 012 converts older entries with the same
+/// domain::searchable_text, so every body follows one readable-text contract.
+void write_search_entry(storage::Database &database, const domain::ArticleId &article_id,
+                        const std::string &title, const std::string &aliases,
+                        const std::string &article_content) {
+  Statement remove(database.native_handle(), "DELETE FROM article_fts WHERE article_id = ?");
+  remove.bind_text(1, article_id.value);
+  static_cast<void>(remove.step());
+  Statement insert(database.native_handle(),
+                   "INSERT INTO article_fts(article_id, title, aliases, body) VALUES (?, ?, ?, ?)");
+  insert.bind_text(1, article_id.value);
+  insert.bind_text(2, title);
+  insert.bind_text(3, aliases);
+  insert.bind_text(4, domain::searchable_text(article_content));
+  static_cast<void>(insert.step());
+}
+
 void persist_success(storage::Database &database, const ProposalRecord &record,
                      const domain::ArticleId &article_id,
                      const std::filesystem::path &vault_path,
@@ -575,11 +593,6 @@ void persist_success(storage::Database &database, const ProposalRecord &record,
   // Indexing is intentionally last and is still inside the transaction. It
   // cannot become visible unless the article rename and every audit write have
   // already succeeded.
-  Statement delete_index(database.native_handle(),
-                         "DELETE FROM article_fts WHERE article_id = ?");
-  delete_index.bind_text(1, article_id.value);
-  static_cast<void>(delete_index.step());
-
   std::string aliases;
   for (const auto &alias : effective_aliases) {
     if (!aliases.empty()) {
@@ -587,15 +600,8 @@ void persist_success(storage::Database &database, const ProposalRecord &record,
     }
     aliases += alias;
   }
-  Statement insert_index(
-      database.native_handle(),
-      "INSERT INTO article_fts(article_id, title, aliases, body) "
-      "VALUES (?, ?, ?, ?)");
-  insert_index.bind_text(1, article_id.value);
-  insert_index.bind_text(2, record.proposal.article.title);
-  insert_index.bind_text(3, aliases);
-  insert_index.bind_text(4, domain::searchable_text(rendered_content));
-  static_cast<void>(insert_index.step());
+  write_search_entry(database, article_id, record.proposal.article.title, aliases,
+                     rendered_content);
 }
 
 /// Approval and apply share the same identity checks. Canonicalize only the
@@ -1280,10 +1286,7 @@ domain::RunId VaultWriter::restore(const domain::RunId& run, const std::string& 
   Statement citations(database.native_handle(),
       "INSERT INTO article_citations SELECT DISTINCT ?,section_key,block_index,page_id FROM proposal_citations WHERE proposal_id=?");
   citations.bind_text(1,state.article_id.value); citations.bind_text(2,state.proposal_id.value); static_cast<void>(citations.step());
-  Statement clear_fts(database.native_handle(),"DELETE FROM article_fts WHERE article_id=?");
-  clear_fts.bind_text(1,state.article_id.value); static_cast<void>(clear_fts.step());
-  Statement fts(database.native_handle(),"INSERT INTO article_fts(article_id,title,aliases,body) VALUES (?,?,?,?)");
-  fts.bind_text(1,state.article_id.value); fts.bind_text(2,state.title); fts.bind_text(3,state.aliases); fts.bind_text(4,domain::searchable_text(state.after)); static_cast<void>(fts.step());
+  write_search_entry(database,state.article_id,state.title,state.aliases,state.after);
   Statement marker(database.native_handle(),
       "INSERT INTO file_operations VALUES (?,'restore',?,?)");
   marker.bind_text(1,id.value); marker.bind_text(2,state.article_id.value); marker.bind_text(3,utc_now()); static_cast<void>(marker.step());
