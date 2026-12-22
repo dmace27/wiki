@@ -72,6 +72,17 @@ which deterministic rendering was approved; it does not prove semantic
 entailment, correctness, or that a human actually read every line. Task 9 now supplies native displaced-byte verification, durable crash recovery,
 and reviewed historical restore; see [apply recovery](APPLY_RECOVERY.md).
 
+## Batch approval
+
+`kc proposal preview --all-pending` shows every pending proposal's preview and
+one batch token: a SHA-256 over each proposal ID and its preview token.
+`kc proposal approve --all-pending --preview BATCH_SHA256` rebuilds every
+preview in one write transaction and approves all of them, or none if anything
+was added, removed, or changed. Each proposal records its own preview token, so
+apply checks it exactly as above. Batches never carry
+`--allow-overwrite-user-file`; collisions are excluded. See
+[bulk concepts](BULK_CONCEPTS.md).
+
 ## Untracked collisions and validation diagnostics
 
 For a deliberate replacement of an untracked user file, inspect the full

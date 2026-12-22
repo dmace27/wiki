@@ -26,7 +26,7 @@ review state, audit history, and the local keyword index.
 | `source_versions` | Immutable, content-hashed imported versions. |
 | `source_pages` | Text/image digests, evidence revision/status, current pointer and predecessor identity. |
 | `extraction_runs` | Extraction/OCR diagnostics. |
-| `model_runs` | Model request metadata and validated/raw response record. |
+| `model_runs` | Model request metadata and validated/raw response record. Concept discovery rows use `prompt_version = concept-discovery-v1` and create no proposal. |
 | `articles` | Generated concept article identity and vault location. |
 | `proposals` | Pending/reviewed/applied structured changes. |
 | `proposal_approvals` | Exact reviewed preview token and untracked-collision consent. |

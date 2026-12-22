@@ -23,14 +23,19 @@ Every command accepts:
 | `kc review extraction` | `SOURCE_ID [--page N] [--text TEXT \| --text-file PATH \| --accept \| --draft-out PATH] [--preview] [--expect-text-sha256 SHA256] [--open-image]` | Inspect current image/text/status; export a draft, preview a correction's diff, accept unchanged, or correct text. Cited corrections retain old identities. Every option except listing requires `--page`. |
 | `kc review extraction` | `SOURCE_ID --export-dir PATH \| --submit-dir PATH [--accept-unchanged] [--accept-suggestions N,N]` | Export every page needing review to a folder, or submit its edited files and checked suggestions. Excludes `--page`. |
 | `kc review extraction` | `SOURCE_ID --suggest-dir PATH [--suggest-model NAME]` | Write a local vision model's transcription beside each exported draft, and `review.html` to compare them with the pages. Changes no review state. |
+| `kc concepts` | `SOURCE_ID [--out FILE]` | Ask the model which concepts the source's reviewed pages cover, merge them by concept identity, and mark each `create`, `update`, or `already_open`. Writes only model-run audit rows; `--out` writes an editable concept list to a new file. |
 | `kc compile` | `--concept TITLE [--source SOURCE_ID...] [--regenerate]` | Select new evidence and create a validated pending proposal; updates accumulate by default. `--regenerate` explicitly proposes replacement of an existing article. |
+| `kc compile` | `--all-from SOURCE_ID \| --concepts-file FILE` | Create one pending proposal per discovered or listed concept, each from its own pages. Skips concepts with open proposals. |
 | `kc proposal list` | `[--status STATUS]` | List proposals. |
 | `kc proposal show` | `PROPOSAL_ID [--allow-overwrite-user-file]` | Show exact Markdown/diff, destination/collisions/validation, citations, and preview token. |
 | `kc proposal preview` | `PROPOSAL_ID [--allow-overwrite-user-file]` | Focused read-only rendering/diff, including invalid stored-state diagnostics. |
+| `kc proposal preview` | `--all-pending [--review-file PATH]` | Preview every pending proposal together and print one batch token; invalid ones are listed as excluded. |
 | `kc proposal approve` | `PROPOSAL_ID --preview SHA256 [--allow-overwrite-user-file]` | Approve the exact inspected valid rendering; no vault write. |
+| `kc proposal approve` | `--all-pending --preview BATCH_SHA256` | Approve exactly the previewed batch in one transaction, or nothing; no vault write. |
 | `kc proposal revoke` | `PROPOSAL_ID` | Return an unused approval to pending; no vault write. |
 | `kc proposal reject` | `PROPOSAL_ID [--reason TEXT]` | Reject pending or unused approved work; no vault write. |
 | `kc apply` | `PROPOSAL_ID [--allow-overwrite-user-file]` | Atomically write an approved proposal and update citations/search. The flag is required to replace an untracked colliding file. |
+| `kc apply` | `--all-approved` | Apply every approved proposal in order, each atomically on its own; stop at the first failure. |
 | `kc search` | `QUERY [--limit N]` | Search article title, aliases, and body using local FTS5. |
 | `kc open` | `ARTICLE_ID` | Deferred platform integration to open a vault article in Obsidian. |
 | `kc serve` | `[--port PORT]` | Deferred loopback review/search UI server. |
@@ -55,6 +60,20 @@ kc search "markov chains"
 kc compile --concept "Cellular Respiration" --source src_01j...
 kc compile --concept "The French Revolution"
 ```
+
+## Bulk concepts
+
+`kc concepts`, `compile --all-from`/`--concepts-file`, `proposal preview
+--all-pending`, `proposal approve --all-pending`, and `apply --all-approved`
+turn a reviewed source into articles with one deliberate approval. A command
+given neither its ID nor its bulk mode fails with exit 2 and code
+`invalid_arguments`. The bulk modes exclude `--allow-overwrite-user-file`.
+Batch commands report each item and, when any item fails, set `ok` false with
+code `batch_incomplete` and the highest per-item exit code. A batch approval
+token binds the exact set of previews; each proposal still records and is
+applied against its own preview token, and each article is applied atomically
+on its own. See [bulk concepts](BULK_CONCEPTS.md) for the concept-list format,
+JSON results, and recovery behavior.
 
 ## Concept identity
 
@@ -153,6 +172,7 @@ pending --approve exact preview--> approved --apply--> applied
 approved --revoke----------------> pending
 pending/approved --reject--------> rejected
 pending/approved --newer proposal-------> superseded
+pending (whole batch) --approve exact batch token--> approved (each with its own preview token)
 ```
 
 `kc apply` must reject every status except `approved`. `kc compile` must never

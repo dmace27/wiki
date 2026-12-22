@@ -34,6 +34,8 @@ flowchart LR
   B --> C["Extraction: text, render, OCR"]
   C --> D["SQLite page records"]
   T["Requested concept title"] --> E["Generic concept compiler"]
+  D --> K["Concept discovery (kc concepts)"]
+  K -->|"curated concept list"| E
   D --> E
   E --> J["Local LLM structured proposal"]
   J --> F["Schema, identity, and citation validation"]
@@ -93,6 +95,10 @@ class VaultWriter;
 class SearchIndex;
 ```
 
+Bulk concept discovery asks the same `LanguageModel` to list the concepts a
+window of reviewed pages covers. The compiler merges those titles by concept
+identity and compiles each one separately; see [bulk concepts](BULK_CONCEPTS.md).
+
 `LanguageModel` receives an arbitrary requested concept title plus selected,
 page-referenced text and returns a JSON proposal conforming to
 [Data contracts](DATA_CONTRACTS.md). The compiler owns deterministic concept
@@ -114,6 +120,6 @@ capability.
 
 ## Explicitly deferred
 
-Semantic embeddings, bulk concept discovery, automatic semantic reconciliation,
+Semantic embeddings, automatic semantic reconciliation,
 filesystem watch mode, a graph visualizer, cloud synchronization, broad API
 support, conflict detection, and a full custom note editor are not MVP work.

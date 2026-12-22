@@ -121,6 +121,15 @@ SQLite `unicode61 remove_diacritics 2`; it may return accent-insensitive or
 punctuation-separated matches for distinct concepts. Such retrieval matches
 never merge identities or redirect updates. Invalid UTF-8 queries are rejected.
 
+## Concept discovery
+
+`kc concepts` merges model-suggested titles with these same rules and nothing
+else: case, whitespace, and NFC variants become one concept, while synonyms stay
+distinct. Nonportable titles and distinct titles sharing a slug are listed as
+skipped, never renamed. Each remaining title is then resolved exactly as
+compile resolves it, so an applied article keeps its stored title and becomes
+an update. See [bulk concepts](BULK_CONCEPTS.md).
+
 ## Existing projects
 
 No schema migration is needed for the rejection policy. Existing schema-3

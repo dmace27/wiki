@@ -164,6 +164,13 @@ current **or historical** page references them. Previously cited images survive.
 Empty lock files remain as ownership records (unlinking a locked inode could
 create a second independent lock). Retry proceeds through normal extraction.
 
+## Batch apply
+
+`kc apply --all-approved` applies approved proposals one at a time through this
+same protocol. Atomicity and recovery are per article: the batch is not a
+single transaction across files. It stops at the first failure, leaving later
+proposals approved, and a rerun continues. See [bulk concepts](BULK_CONCEPTS.md).
+
 ## Verification
 
 ```bash
