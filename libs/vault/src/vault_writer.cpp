@@ -966,7 +966,85 @@ nlohmann::json restore_document(const RestoreState& state, const domain::RunId& 
       {"preview_sha256",state.token}};
 }
 
+/// Preview every pending proposal inside the caller's transaction, so batch
+/// preview and batch approval classify proposals identically.
+BatchPreview pending_previews(sqlite3* connection, const std::filesystem::path& root,
+                              const domain::ProjectConfig& config) {
+  std::vector<domain::ProposalId> pending;
+  {
+    Statement statement(connection,
+                        "SELECT proposal_id FROM proposals WHERE status = 'pending' ORDER BY proposal_id");
+    while (statement.step() == SQLITE_ROW) pending.push_back({statement.text(0)});
+  }
+  BatchPreview batch;
+  for (const auto& proposal_id : pending) {
+    ArticlePreview preview{.proposal_id = proposal_id};
+    try {
+      static_cast<void>(prepare_article(connection, root, config, proposal_id, {}, preview));
+    } catch (const std::exception& error) {
+      // Same treatment as PreviewService: an unrenderable proposal is shown
+      // with its reason instead of hiding the rest of the batch.
+      preview.valid = false;
+      preview.issues.push_back({"/preview", error.what()});
+    }
+    if (preview.valid) {
+      batch.proposals.push_back(std::move(preview));
+    } else {
+      if (preview.issues.empty()) preview.issues.push_back({"/preview", "preview is invalid"});
+      batch.excluded.push_back(std::move(preview));
+    }
+  }
+  if (!batch.proposals.empty()) batch.token = batch_token(batch.proposals);
+  return batch;
+}
+
+/// Record one approval of an exact preview; the caller owns the transaction.
+void record_approval(sqlite3* connection, const domain::ProposalId& proposal_id,
+                     const std::string& token, const bool allow_overwrite_user_file) {
+  Statement approval(connection,
+      "INSERT INTO proposal_approvals(proposal_id,preview_sha256,allow_overwrite_user_file) VALUES (?,?,?) "
+      "ON CONFLICT(proposal_id) DO UPDATE SET preview_sha256=excluded.preview_sha256,allow_overwrite_user_file=excluded.allow_overwrite_user_file");
+  approval.bind_text(1, proposal_id.value);
+  approval.bind_text(2, token);
+  approval.bind_integer(3, allow_overwrite_user_file ? 1 : 0);
+  static_cast<void>(approval.step());
+  Statement statement(connection,
+      "UPDATE proposals SET status = 'approved', reviewed_at = ? "
+      "WHERE proposal_id = ? AND status = 'pending'");
+  statement.bind_text(1, utc_now());
+  statement.bind_text(2, proposal_id.value);
+  static_cast<void>(statement.step());
+  if (sqlite3_changes(connection) != 1) {
+    throw VaultError(VaultErrorKind::invalid_proposal_state,
+                     "only a pending proposal can be approved");
+  }
+}
+
 } // namespace
+
+std::string batch_token(const std::vector<ArticlePreview>& proposals) {
+  std::vector<std::pair<std::string, std::string>> items;
+  items.reserve(proposals.size());
+  for (const auto& preview : proposals) items.emplace_back(preview.proposal_id.value, preview.token);
+  std::ranges::sort(items);
+  auto list = nlohmann::json::array();
+  for (const auto& [proposal_id, token] : items) {
+    list.push_back({{"proposal_id", proposal_id}, {"preview_sha256", token}});
+  }
+  // nlohmann::json orders object keys, so this serialization is canonical.
+  return source_import::sha256_text(
+      nlohmann::json{{"kind", "kc-batch-approval-v1"}, {"items", list}}.dump());
+}
+
+std::string_view to_string(const BatchApplyOutcome value) {
+  switch (value) {
+    case BatchApplyOutcome::applied: return "applied";
+    case BatchApplyOutcome::failed: return "failed";
+    case BatchApplyOutcome::skipped: return "skipped";
+    case BatchApplyOutcome::not_attempted: return "not_attempted";
+  }
+  return "not_attempted";
+}
 
 PreviewService::PreviewService(std::filesystem::path root)
     : root_(std::filesystem::absolute(std::move(root)).lexically_normal()), config_(read_config(root_)) {}
@@ -993,6 +1071,29 @@ ArticlePreview PreviewService::preview(const domain::ProposalId& proposal_id,
     preview.issues.push_back({"/preview", error.what()});
   }
   return preview;
+}
+
+BatchPreview PreviewService::preview_pending() const {
+  storage::Database database(checked_state_path(root_, config_), storage::OpenMode::read_only);
+  database.execute("BEGIN;");
+  try {
+    auto batch = pending_previews(database.native_handle(), root_, config_);
+    database.execute("COMMIT;");
+    return batch;
+  } catch (...) {
+    database.execute("ROLLBACK;");
+    throw;
+  }
+}
+
+nlohmann::json batch_preview_json(const BatchPreview& batch) {
+  auto proposals = nlohmann::json::array();
+  for (const auto& preview : batch.proposals) proposals.push_back(preview_json(preview));
+  auto excluded = nlohmann::json::array();
+  for (const auto& preview : batch.excluded) excluded.push_back(preview_json(preview));
+  return {{"batch_sha256", batch.token.empty() ? nlohmann::json(nullptr) : nlohmann::json(batch.token)},
+          {"proposals", proposals},
+          {"excluded", excluded}};
 }
 
 nlohmann::json preview_json(const ArticlePreview& preview) {
@@ -1053,30 +1154,89 @@ void VaultWriter::approve(const domain::ProposalId &proposal_id,
       throw VaultError(VaultErrorKind::validation_failed,
           "preview token is missing or changed; inspect proposal show and approve its exact --preview token");
     }
-    Statement approval(database.native_handle(),
-        "INSERT INTO proposal_approvals(proposal_id,preview_sha256,allow_overwrite_user_file) VALUES (?,?,?) "
-        "ON CONFLICT(proposal_id) DO UPDATE SET preview_sha256=excluded.preview_sha256,allow_overwrite_user_file=excluded.allow_overwrite_user_file");
-    approval.bind_text(1, proposal_id.value);
-    approval.bind_text(2, preview.token);
-    approval.bind_integer(3, options.allow_overwrite_user_file ? 1 : 0);
-    static_cast<void>(approval.step());
-    Statement statement(
-        database.native_handle(),
-        "UPDATE proposals SET status = 'approved', reviewed_at = ? "
-        "WHERE proposal_id = ? AND status = 'pending'");
-    statement.bind_text(1, utc_now());
-    statement.bind_text(2, proposal_id.value);
-    static_cast<void>(statement.step());
-    if (sqlite3_changes(database.native_handle()) != 1) {
-      throw VaultError(VaultErrorKind::invalid_proposal_state,
-                       "only a pending proposal can be approved");
-    }
+    record_approval(database.native_handle(), proposal_id, preview.token,
+                    options.allow_overwrite_user_file);
     transaction.commit();
   } catch (const storage::StorageError &error) {
     throw VaultError(VaultErrorKind::state_error,
                      "could not approve proposal: " +
                          std::string(error.what()));
   }
+}
+
+std::vector<domain::ProposalId> VaultWriter::approve_pending(const std::string& batch_token) {
+  try {
+    storage::Database database(checked_state_path(project_root_, config_));
+    // Rebuild and approve under one write lock: no proposal can be compiled,
+    // rejected, or applied between the token check and the approvals.
+    Transaction transaction(database);
+    const auto batch = pending_previews(database.native_handle(), project_root_, config_);
+    if (batch.proposals.empty()) {
+      throw VaultError(VaultErrorKind::invalid_proposal_state,
+                       "no pending proposal can be approved; run 'kc proposal preview --all-pending'");
+    }
+    if (batch_token.empty() || batch_token != batch.token) {
+      throw VaultError(VaultErrorKind::validation_failed,
+          "batch preview token is missing or changed; run 'kc proposal preview --all-pending' "
+          "and approve its exact --preview token");
+    }
+    std::vector<domain::ProposalId> approved;
+    for (const auto& preview : batch.proposals) {
+      record_approval(database.native_handle(), preview.proposal_id, preview.token, false);
+      approved.push_back(preview.proposal_id);
+    }
+    transaction.commit();
+    return approved;
+  } catch (const storage::StorageError &error) {
+    throw VaultError(VaultErrorKind::state_error,
+                     "could not approve proposals: " + std::string(error.what()));
+  }
+}
+
+std::vector<BatchApplyItem> VaultWriter::apply_approved(
+    const std::function<void(const BatchApplyItem&)>& on_item) {
+  std::vector<BatchApplyItem> items;
+  try {
+    storage::Database database(checked_state_path(project_root_, config_),
+                               storage::OpenMode::read_only);
+    Statement statement(database.native_handle(),
+        "SELECT p.proposal_id, COALESCE(a.allow_overwrite_user_file, 0) FROM proposals p "
+        "LEFT JOIN proposal_approvals a ON a.proposal_id = p.proposal_id "
+        "WHERE p.status = 'approved' ORDER BY p.proposal_id");
+    while (statement.step() == SQLITE_ROW) {
+      BatchApplyItem item{.proposal_id = {statement.text(0)}};
+      if (statement.integer(1) != 0) {
+        // Replacing a user's file needs the flag at apply time too.
+        item.outcome = BatchApplyOutcome::skipped;
+        item.error = "approved with --allow-overwrite-user-file; apply it on its own with that flag";
+      }
+      items.push_back(std::move(item));
+    }
+  } catch (const storage::StorageError &error) {
+    throw VaultError(VaultErrorKind::state_error,
+                     "could not read approved proposals: " + std::string(error.what()));
+  }
+
+  bool stopped = false;
+  for (auto& item : items) {
+    if (item.outcome == BatchApplyOutcome::skipped) {
+      // Reported in order with the others below.
+    } else if (stopped) {
+      item.outcome = BatchApplyOutcome::not_attempted;
+    } else {
+      try {
+        item.result = apply(item.proposal_id);
+        item.outcome = BatchApplyOutcome::applied;
+      } catch (const VaultError& error) {
+        item.outcome = BatchApplyOutcome::failed;
+        item.error_kind = error.kind();
+        item.error = error.what();
+        stopped = true;
+      }
+    }
+    if (on_item) on_item(item);
+  }
+  return items;
 }
 
 ApplyResult VaultWriter::apply(const domain::ProposalId &proposal_id,

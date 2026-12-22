@@ -23,6 +23,7 @@
 #include <fstream>
 #include <iostream>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -436,6 +437,7 @@ int compiler_exit_code(const kc::compiler::CompilerErrorKind kind) {
       return 2;
     case kc::compiler::CompilerErrorKind::source_not_found:
     case kc::compiler::CompilerErrorKind::no_evidence:
+    case kc::compiler::CompilerErrorKind::invalid_state:
       return 3;
     case kc::compiler::CompilerErrorKind::model_failed:
       return 4;
@@ -463,6 +465,8 @@ std::string_view compiler_error_code(
       return "model_failed";
     case kc::compiler::CompilerErrorKind::validation_failed:
       return "validation_failed";
+    case kc::compiler::CompilerErrorKind::invalid_state:
+      return "invalid_state";
     case kc::compiler::CompilerErrorKind::state_error:
       return "state_error";
   }
@@ -503,6 +507,215 @@ std::string_view vault_error_code(const kc::vault::VaultErrorKind kind) {
       return "state_error";
   }
   return "state_error";
+}
+
+/// A bad file argument of a bulk command (exit 2, code `invalid_input`).
+class InputError : public std::runtime_error {
+ public:
+  using std::runtime_error::runtime_error;
+};
+
+/// Refuse to start slow work whose output file could not be created later.
+void require_new_file(const std::filesystem::path& path) {
+  if (std::filesystem::exists(path)) {
+    throw InputError("file already exists; choose a new path: " + path.string());
+  }
+}
+
+/// Create a new file with exactly `text`; never replace one, which may hold
+/// the user's edits.
+void write_new_file(const std::filesystem::path& path, const std::string_view text) {
+#if defined(_WIN32)
+  std::FILE* output = _wfopen(path.c_str(), L"wbx");
+#else
+  std::FILE* output = std::fopen(path.c_str(), "wbx");  // "x": fail if it exists.
+#endif
+  if (output == nullptr) {
+    throw InputError(std::filesystem::exists(path)
+                         ? "file already exists; choose a new path: " + path.string()
+                         : "could not create file: " + path.string());
+  }
+  const auto written = std::fwrite(text.data(), 1, text.size(), output);
+  if (std::fclose(output) != 0 || written != text.size()) {
+    throw InputError("could not write complete file: " + path.string());
+  }
+}
+
+nlohmann::json read_json_file(const std::filesystem::path& path) {
+  std::ifstream input(path, std::ios::binary);
+  if (!input) throw InputError("could not read file: " + path.string());
+  try {
+    return nlohmann::json::parse(input);
+  } catch (const nlohmann::json::exception&) {
+    throw InputError("file is not valid JSON: " + path.string());
+  }
+}
+
+std::string page_list(const std::vector<std::uint32_t>& pages) {
+  std::string text;
+  for (const auto page : pages) {
+    if (!text.empty()) text += ", ";
+    text += std::to_string(page);
+  }
+  return text;
+}
+
+/// Exit code for an incomplete discovery: 4 if the model failed, 5 if it only
+/// returned replies that failed validation.
+int discovery_exit_code(const kc::compiler::ConceptDiscoveryResult& result) {
+  if (result.complete()) return 0;
+  const auto failed = std::ranges::any_of(result.windows, [](const auto& window) {
+    return window.status == kc::domain::ModelRunStatus::failed;
+  });
+  return failed ? 4 : 5;
+}
+
+/// Print what discovery found, in the order bulk compile will use.
+void print_discovery(const kc::compiler::ConceptDiscoveryResult& result) {
+  std::cout << result.concepts.size() << " concept(s) from " << result.eligible_page_count
+            << " reviewed page(s) of " << result.source_id.value << ":\n";
+  for (const auto& entry : result.concepts) {
+    std::cout << "  " << kc::compiler::to_string(entry.action) << "  " << entry.title
+              << "  (pages " << page_list(entry.pages) << ")";
+    if (entry.open_proposal_id) std::cout << "  " << entry.open_proposal_id->value;
+    std::cout << '\n';
+  }
+  if (!result.skipped.empty()) {
+    std::cout << "Skipped " << result.skipped.size() << ":\n";
+    for (const auto& entry : result.skipped) {
+      std::cout << "  " << entry.title << ": " << entry.reason << '\n';
+    }
+  }
+  if (!result.pending_review_pages.empty()) {
+    std::cout << "Not read yet, because they still need review: pages "
+              << page_list(result.pending_review_pages) << '\n';
+  }
+}
+
+nlohmann::json bulk_compile_items_json(const std::vector<kc::compiler::BulkCompileItem>& items) {
+  auto list = nlohmann::json::array();
+  for (const auto& item : items) {
+    nlohmann::json entry{{"title", item.title}, {"outcome", kc::compiler::to_string(item.outcome)}};
+    entry["proposal_id"] = item.result ? nlohmann::json(item.result->proposal_id.value)
+                           : item.open_proposal_id ? nlohmann::json(item.open_proposal_id->value)
+                                                   : nlohmann::json(nullptr);
+    entry["operation"] = item.result ? nlohmann::json(kc::domain::to_string(item.result->operation))
+                                     : nlohmann::json(nullptr);
+    entry["selected_page_count"] =
+        item.result ? nlohmann::json(item.result->selected_page_count) : nlohmann::json(nullptr);
+    entry["error"] = item.error_kind
+        ? nlohmann::json{{"code", compiler_error_code(*item.error_kind)}, {"message", item.error}}
+        : nlohmann::json(nullptr);
+    list.push_back(std::move(entry));
+  }
+  return list;
+}
+
+/// Highest per-concept exit code; concepts skipped after model failures count
+/// as model failures.
+int bulk_compile_exit_code(const std::vector<kc::compiler::BulkCompileItem>& items) {
+  int code = 0;
+  for (const auto& item : items) {
+    if (item.outcome == kc::compiler::BulkCompileOutcome::failed && item.error_kind) {
+      code = std::max(code, compiler_exit_code(*item.error_kind));
+    } else if (item.outcome == kc::compiler::BulkCompileOutcome::not_attempted) {
+      code = std::max(code, 4);
+    }
+  }
+  return code;
+}
+
+/// Count added and removed lines of a unified diff, without its headers.
+std::pair<std::size_t, std::size_t> diff_line_counts(const std::string& diff) {
+  std::size_t added = 0;
+  std::size_t removed = 0;
+  std::size_t start = 0;
+  while (start < diff.size()) {
+    auto end = diff.find('\n', start);
+    if (end == std::string::npos) end = diff.size();
+    const std::string_view line(diff.data() + start, end - start);
+    if (line.starts_with('+') && !line.starts_with("+++")) ++added;
+    if (line.starts_with('-') && !line.starts_with("---")) ++removed;
+    start = end + 1;
+  }
+  return {added, removed};
+}
+
+/// One line per proposal: what it is, where it goes, and how much changes.
+std::string batch_summary_line(const kc::vault::ArticlePreview& preview) {
+  const auto [added, removed] = diff_line_counts(preview.diff);
+  return preview.proposal_id.value + "  " + (preview.before ? "update" : "create") +
+         "  " + kc::domain::path_to_utf8(preview.destination) + "  +" + std::to_string(added) +
+         " -" + std::to_string(removed);
+}
+
+/// A Markdown code fence longer than any backtick run in `text`.
+std::string code_fence(const std::string_view text) {
+  std::size_t longest = 0;
+  std::size_t run = 0;
+  for (const auto character : text) {
+    run = character == '`' ? run + 1 : 0;
+    longest = std::max(longest, run);
+  }
+  return std::string(std::max<std::size_t>(3, longest + 1), '`');
+}
+
+/// The combined review document for `proposal preview --all-pending
+/// --review-file`: every proposal's diff and exact Markdown in one place.
+std::string batch_review_markdown(const kc::vault::BatchPreview& batch,
+                                  const std::string& approve_command) {
+  std::string document = "# Pending proposals\n\n";
+  document += std::to_string(batch.proposals.size()) + " proposal(s) in this batch, " +
+              std::to_string(batch.excluded.size()) + " excluded. Nothing has been approved.\n\n";
+  for (std::size_t index = 0; index < batch.proposals.size(); ++index) {
+    const auto& preview = batch.proposals[index];
+    document += "## " + std::to_string(index + 1) + ". " +
+                kc::domain::path_to_utf8(preview.destination.stem()) + "\n\n";
+    document += "`" + batch_summary_line(preview) + "`\n\n";
+    const auto diff_fence = code_fence(preview.diff);
+    document += "### Diff\n\n" + diff_fence + "diff\n" + preview.diff +
+                (preview.diff.ends_with('\n') ? "" : "\n") + diff_fence + "\n\n";
+    // A new article's diff already holds every line, so show the complete
+    // result only where the diff leaves context out.
+    if (preview.after && preview.before) {
+      const auto fence = code_fence(*preview.after);
+      document += "### Exact Markdown\n\n" + fence + "markdown\n" + *preview.after +
+                  (preview.after->ends_with('\n') ? "" : "\n") + fence + "\n\n";
+    }
+  }
+  if (!batch.excluded.empty()) {
+    document += "## Excluded\n\nThese pending proposals are not in the batch:\n\n";
+    for (const auto& preview : batch.excluded) {
+      document += "- `" + preview.proposal_id.value + "`: " + preview.issues.front().message + "\n";
+    }
+    document += "\n";
+  }
+  if (!batch.proposals.empty()) {
+    document += "## Approve this batch\n\n```sh\n" + approve_command + "\n```\n";
+  }
+  return document;
+}
+
+nlohmann::json batch_apply_json(const std::vector<kc::vault::BatchApplyItem>& items) {
+  auto list = nlohmann::json::array();
+  for (const auto& item : items) {
+    nlohmann::json entry{{"proposal_id", item.proposal_id.value},
+                         {"outcome", kc::vault::to_string(item.outcome)},
+                         {"apply_run_id", nullptr},
+                         {"vault_path", nullptr},
+                         {"error", nullptr}};
+    if (item.result) {
+      entry["apply_run_id"] = item.result->apply_run_id.value;
+      entry["vault_path"] = kc::domain::path_to_utf8(item.result->vault_path);
+    }
+    if (!item.error.empty()) {
+      entry["error"] = {{"code", item.error_kind ? nlohmann::json(vault_error_code(*item.error_kind))
+                                                 : nlohmann::json(nullptr)},
+                        {"message", item.error}};
+    }
+    list.push_back(std::move(entry));
+  }
+  return list;
 }
 
 /// Map review failures to the stable process exits in CLI_CONTRACT.md.
@@ -881,8 +1094,16 @@ void print_status(const kc::status::ProjectStatus& status) {
               << "\n    next: kc " << (approved ? "apply " : "proposal show ")
               << proposal.proposal_id.value << '\n';
   }
+  // Several open proposals are easier to review and apply as one batch.
+  if (counts.pending > 1U) {
+    std::cout << "  next for all " << counts.pending
+              << " pending: kc proposal preview --all-pending --review-file review.md\n";
+  }
+  if (counts.approved > 1U) {
+    std::cout << "  next for all " << counts.approved << " approved: kc apply --all-approved\n";
+  }
 
-  std::cout << "\nArticles (" << status.articles.size() << ")\n";
+  std::cout << "\nArticles ("<< status.articles.size() << ")\n";
   for (const auto& article : status.articles) {
     std::cout << "  " << article.title << "  " << kc::domain::path_to_utf8(article.vault_path)
               << '\n';
@@ -1008,12 +1229,33 @@ int main(const int argc, char** argv) {
   bool regenerate_concept = false;
   compile_command->add_flag("--regenerate", regenerate_concept,
       "Explicitly replace approved content; proposal show lists removals (default: additive)");
-  compile_command->add_option("--concept", concept_title, "Concept title")
-      ->required();
-  compile_command
+  auto* concept_option = compile_command->add_option("--concept", concept_title, "Concept title");
+  auto* compile_source_option = compile_command
       ->add_option("--source", compile_source_ids,
                    "Restrict evidence to one or more imported source IDs")
       ->expected(-1);
+  // Bulk modes: one pending proposal per concept, each from its own pages.
+  std::string compile_all_from;
+  std::filesystem::path compile_concepts_file;
+  auto* all_from_option = compile_command->add_option(
+      "--all-from", compile_all_from,
+      "Discover the concepts in a source and compile every one");
+  auto* concepts_file_option = compile_command->add_option(
+      "--concepts-file", compile_concepts_file,
+      "Compile every concept in a list written by 'kc concepts --out'");
+  for (auto* bulk : {all_from_option, concepts_file_option}) {
+    bulk->excludes(concept_option)->excludes(compile_source_option)->excludes("--regenerate");
+  }
+  all_from_option->excludes(concepts_file_option);
+
+  auto* concepts_command = app.add_subcommand(
+      "concepts", "List the concepts a source's reviewed pages cover, without compiling");
+  concepts_command->fallthrough();
+  std::string concepts_source_id;
+  std::filesystem::path concepts_output_file;
+  concepts_command->add_option("SOURCE_ID", concepts_source_id, "Imported source ID")->required();
+  concepts_command->add_option("--out", concepts_output_file,
+      "Write the concept list to a new file you can edit and pass to 'compile --concepts-file'");
 
   auto* review_command =
       app.add_subcommand("review", "Inspect and correct extracted source evidence");
@@ -1122,8 +1364,18 @@ int main(const int argc, char** argv) {
   auto* proposal_preview_command = proposal_command->add_subcommand("preview", "Inspect exact Markdown/diff and all rendering validation issues");
   proposal_preview_command->fallthrough();
   std::string preview_proposal_id;
-  proposal_preview_command->add_option("PROPOSAL_ID", preview_proposal_id)->required();
-  proposal_preview_command->add_flag("--allow-overwrite-user-file", preview_overwrite);
+  auto* preview_id_option = proposal_preview_command->add_option("PROPOSAL_ID", preview_proposal_id);
+  auto* preview_overwrite_option =
+      proposal_preview_command->add_flag("--allow-overwrite-user-file", preview_overwrite);
+  bool preview_all_pending = false;
+  std::filesystem::path batch_review_file;
+  auto* preview_all_option = proposal_preview_command->add_flag(
+      "--all-pending", preview_all_pending,
+      "Preview every pending proposal together and print one batch approval token");
+  preview_all_option->excludes(preview_id_option)->excludes(preview_overwrite_option);
+  proposal_preview_command->add_option("--review-file", batch_review_file,
+      "With --all-pending, write every article and diff to one new Markdown file")
+      ->needs(preview_all_option);
   auto* revoke_command = proposal_command->add_subcommand("revoke", "Revoke an unused approval without writing the vault");
   revoke_command->fallthrough();
   std::string revoke_proposal_id;
@@ -1133,16 +1385,19 @@ int main(const int argc, char** argv) {
       "approve", "Approve a pending proposal without writing the vault");
   approve_command->fallthrough();
   std::string approve_proposal_id;
-  approve_command
-      ->add_option("PROPOSAL_ID", approve_proposal_id,
-                   "Pending proposal ID")
-      ->required();
+  auto* approve_id_option = approve_command->add_option(
+      "PROPOSAL_ID", approve_proposal_id, "Pending proposal ID");
 
   std::string approval_preview_token;
   bool approval_overwrite = false;
+  bool approve_all_pending = false;
   approve_command->add_option("--preview", approval_preview_token, "Exact SHA-256 token printed by proposal show/preview");
-  approve_command->add_flag("--allow-overwrite-user-file", approval_overwrite,
+  auto* approve_overwrite_option = approve_command->add_flag(
+      "--allow-overwrite-user-file", approval_overwrite,
       "Approve the explicitly previewed replacement of an untracked file");
+  approve_command->add_flag("--all-pending", approve_all_pending,
+      "Approve the batch shown by 'proposal preview --all-pending'; --preview is its batch token")
+      ->excludes(approve_id_option)->excludes(approve_overwrite_option);
 
   auto* reject_command = proposal_command->add_subcommand(
       "reject", "Reject a pending proposal without writing the vault");
@@ -1160,12 +1415,15 @@ int main(const int argc, char** argv) {
   apply_command->fallthrough();
   std::string apply_proposal_id;
   bool allow_overwrite_user_file = false;
-  apply_command
-      ->add_option("PROPOSAL_ID", apply_proposal_id, "Approved proposal ID")
-      ->required();
-  apply_command->add_flag(
+  auto* apply_id_option =
+      apply_command->add_option("PROPOSAL_ID", apply_proposal_id, "Approved proposal ID");
+  auto* apply_overwrite_option = apply_command->add_flag(
       "--allow-overwrite-user-file", allow_overwrite_user_file,
       "Explicitly permit replacing an untracked colliding Markdown file");
+  bool apply_all_approved = false;
+  apply_command->add_flag("--all-approved", apply_all_approved,
+      "Apply every approved proposal, one atomic article at a time")
+      ->excludes(apply_id_option)->excludes(apply_overwrite_option);
 
   auto* history_command = app.add_subcommand("history", "Inspect applied revisions and restore audit history");
   history_command->fallthrough();
@@ -1200,6 +1458,30 @@ int main(const int argc, char** argv) {
   } catch (const CLI::ParseError& error) {
     app.exit(error);
     return 2;
+  }
+
+  // Each command takes either one ID or its bulk mode. CLI11 cannot require
+  // "exactly one of a positional and a flag", so check that here.
+  const auto missing_mode = [&](const std::string_view command, const std::string_view message) {
+    if (json_output) {
+      std::cout << error_json(command, "invalid_arguments", message).dump() << '\n';
+    } else {
+      std::cerr << "kc " << command << ": " << message << '\n';
+    }
+    return 2;
+  };
+  if (*compile_command && concept_option->count() == 0U && all_from_option->count() == 0U &&
+      concepts_file_option->count() == 0U) {
+    return missing_mode("compile", "pass --concept TITLE, --all-from SOURCE_ID, or --concepts-file FILE");
+  }
+  if (*proposal_preview_command && preview_id_option->count() == 0U && !preview_all_pending) {
+    return missing_mode("proposal preview", "pass PROPOSAL_ID or --all-pending");
+  }
+  if (*approve_command && approve_id_option->count() == 0U && !approve_all_pending) {
+    return missing_mode("proposal approve", "pass PROPOSAL_ID or --all-pending");
+  }
+  if (*apply_command && apply_id_option->count() == 0U && !apply_all_approved) {
+    return missing_mode("apply", "pass PROPOSAL_ID or --all-approved");
   }
 
   if (*init) {
@@ -1798,6 +2080,165 @@ int main(const int argc, char** argv) {
     }
   }
 
+  if (*concepts_command || (*compile_command && (all_from_option->count() != 0U ||
+                                                  concepts_file_option->count() != 0U))) {
+    const std::string command = *concepts_command ? "concepts" : "compile";
+    try {
+      if (project_option->count() == 0U) {
+        const auto discovered = find_project_root(std::filesystem::current_path());
+        if (!discovered) {
+          throw kc::compiler::CompilerError(
+              kc::compiler::CompilerErrorKind::invalid_project,
+              "no kc.json found in the current directory or its parents; run 'kc init' first");
+        }
+        project = *discovered;
+      }
+      const bool has_output_file = *concepts_command && !concepts_output_file.empty();
+      if (has_output_file) require_new_file(concepts_output_file);
+
+      kc::compiler::Compiler compiler(project);
+      // Discovery and compiling take minutes; report each step on stderr so
+      // JSON on stdout stays parseable.
+      const auto on_window = [&](const kc::compiler::DiscoveryWindow& window) {
+        if (window.error) {
+          std::cerr << "kc " << command << ": pages " << page_list(window.pages) << ": "
+                    << *window.error << '\n';
+        } else if (!quiet) {
+          std::cerr << "read pages " << page_list(window.pages) << '\n';
+        }
+      };
+
+      std::optional<kc::compiler::ConceptDiscoveryResult> discovery;
+      if (*concepts_command || all_from_option->count() != 0U) {
+        discovery = compiler.discover_concepts(
+            kc::domain::SourceId{*concepts_command ? concepts_source_id : compile_all_from}, on_window);
+      }
+
+      if (*concepts_command) {
+        const auto document = kc::compiler::concept_list_json(*discovery);
+        if (has_output_file) write_new_file(concepts_output_file, document.dump(2) + "\n");
+        const auto exit_code = discovery_exit_code(*discovery);
+        if (json_output) {
+          nlohmann::json output{{"ok", exit_code == 0}, {"command", "concepts"}, {"result", document}};
+          if (exit_code != 0) {
+            output["error"] = {{"code", "batch_incomplete"},
+                               {"message", "some pages could not be read by the model; run again"}};
+          }
+          std::cout << output.dump() << '\n';
+        } else if (!quiet) {
+          print_discovery(*discovery);
+          if (exit_code != 0) {
+            std::cout << "Some pages could not be read by the model. The list is incomplete; run again.\n";
+          }
+          std::cout << "Nothing was compiled. "
+                    << (has_output_file
+                            ? "Edit the list if you like, then compile it:\n" + project_command(project) +
+                                  " compile --concepts-file " +
+                                  terminal_argument(kc::domain::path_to_utf8(
+                                      std::filesystem::absolute(concepts_output_file)))
+                            : "Compile them all with:\n" + project_command(project) +
+                                  " compile --all-from " + discovery->source_id.value)
+                    << '\n';
+        }
+        return exit_code;
+      }
+
+      kc::domain::SourceId source_id;
+      std::vector<kc::compiler::ConceptCandidate> candidates;
+      std::optional<kc::domain::SourceVersionId> expected_version;
+      if (discovery) {
+        if (!discovery->complete()) {
+          // Compiling from a partial list would silently leave concepts out.
+          const auto exit_code = discovery_exit_code(*discovery);
+          if (json_output) {
+            std::cout << nlohmann::json{{"ok", false}, {"command", "compile"},
+                                        {"result", {{"discovery", kc::compiler::concept_list_json(*discovery)},
+                                                    {"concepts", nlohmann::json::array()}}},
+                                        {"error", {{"code", "batch_incomplete"},
+                                                   {"message", "concept discovery was incomplete; nothing was compiled"}}}}
+                             .dump()
+                      << '\n';
+          } else {
+            std::cerr << "kc compile: concept discovery was incomplete; nothing was compiled. Run it again.\n";
+          }
+          return exit_code;
+        }
+        if (!json_output && !quiet) print_discovery(*discovery);
+        source_id = discovery->source_id;
+        expected_version = discovery->source_version_id;
+        for (const auto& entry : discovery->concepts) candidates.push_back({entry.title, entry.pages});
+      } else {
+        auto list = kc::compiler::parse_concept_list(read_json_file(compile_concepts_file));
+        source_id = std::move(list.source_id);
+        expected_version = std::move(list.source_version_id);
+        candidates = std::move(list.concepts);
+      }
+
+      const auto items = compiler.compile_concepts(
+          source_id, candidates, expected_version, [&](const kc::compiler::BulkCompileItem& item) {
+            if (item.outcome == kc::compiler::BulkCompileOutcome::failed) {
+              std::cerr << "kc compile: " << item.title << ": " << item.error << '\n';
+            } else if (!quiet) {
+              std::cerr << kc::compiler::to_string(item.outcome) << "  " << item.title << '\n';
+            }
+          });
+      const auto exit_code = bulk_compile_exit_code(items);
+      const auto count = [&](const kc::compiler::BulkCompileOutcome outcome) {
+        return std::ranges::count(items, outcome, &kc::compiler::BulkCompileItem::outcome);
+      };
+      using Outcome = kc::compiler::BulkCompileOutcome;
+      if (json_output) {
+        nlohmann::json output{
+            {"ok", exit_code == 0},
+            {"command", "compile"},
+            {"result", {{"source_id", source_id.value},
+                        {"source_version_id", expected_version ? nlohmann::json(expected_version->value)
+                                                               : nlohmann::json(nullptr)},
+                        {"discovery", discovery ? kc::compiler::concept_list_json(*discovery)
+                                                : nlohmann::json(nullptr)},
+                        {"concepts", bulk_compile_items_json(items)}}}};
+        if (exit_code != 0) {
+          output["error"] = {{"code", "batch_incomplete"},
+                             {"message", "some concepts were not compiled; rerun to retry them"}};
+        }
+        std::cout << output.dump() << '\n';
+      } else if (!quiet) {
+        std::cout << count(Outcome::proposed) << " proposed, " << count(Outcome::already_open)
+                  << " already open, " << count(Outcome::failed) << " failed, "
+                  << count(Outcome::not_attempted) << " not attempted. The vault is unchanged.\n";
+        if (count(Outcome::failed) + count(Outcome::not_attempted) != 0) {
+          std::cout << "Rerun the same command to retry; concepts with open proposals are skipped.\n";
+        }
+        if (count(Outcome::proposed) + count(Outcome::already_open) != 0) {
+          std::cout << "Review every pending proposal together:\n"
+                    << project_command(project) << " proposal preview --all-pending --review-file review.md\n";
+        }
+      }
+      return exit_code;
+    } catch (const InputError& error) {
+      if (json_output) {
+        std::cout << error_json(command, "invalid_input", error.what()).dump() << '\n';
+      } else {
+        std::cerr << "kc " << command << ": " << error.what() << '\n';
+      }
+      return 2;
+    } catch (const kc::compiler::CompilerError& error) {
+      if (json_output) {
+        std::cout << error_json(command, compiler_error_code(error.kind()), error.what()).dump() << '\n';
+      } else {
+        std::cerr << "kc " << command << ": " << error.what() << '\n';
+      }
+      return compiler_exit_code(error.kind());
+    } catch (const std::exception& error) {
+      if (json_output) {
+        std::cout << error_json(command, "internal_error", error.what()).dump() << '\n';
+      } else {
+        std::cerr << "kc " << command << ": unexpected error: " << error.what() << '\n';
+      }
+      return 6;
+    }
+  }
+
   if (*compile_command) {
     try {
       if (project_option->count() == 0U) {
@@ -1944,6 +2385,43 @@ int main(const int argc, char** argv) {
   if (*proposal_preview_command) {
     try {
       discover_project_if_unspecified(project, *project_option, "proposal preview");
+      if (preview_all_pending) {
+        if (!batch_review_file.empty()) require_new_file(batch_review_file);
+        const auto batch = kc::vault::PreviewService(project).preview_pending();
+        const auto approve = project_command(project) + " proposal approve --all-pending --preview " + batch.token;
+        if (!batch_review_file.empty()) {
+          write_new_file(batch_review_file, batch_review_markdown(batch, approve));
+        }
+        if (json_output) {
+          auto result = kc::vault::batch_preview_json(batch);
+          result["review_file"] = batch_review_file.empty()
+              ? nlohmann::json(nullptr)
+              : nlohmann::json(kc::domain::path_to_utf8(std::filesystem::absolute(batch_review_file)));
+          std::cout << nlohmann::json{{"ok", true}, {"command", "proposal preview"}, {"result", result}}.dump()
+                    << '\n';
+        } else if (!quiet) {
+          if (batch.proposals.empty() && batch.excluded.empty()) std::cout << "No pending proposals.\n";
+          for (const auto& preview : batch.proposals) {
+            std::cout << batch_summary_line(preview) << '\n';
+            // With a review file the diffs are there; the terminal keeps the summary.
+            if (batch_review_file.empty()) std::cout << preview.diff << '\n';
+          }
+          for (const auto& preview : batch.excluded) {
+            std::cout << "Excluded " << preview.proposal_id.value << ": " << preview.issues.front().message
+                      << "\n  Fix or reject it: " << project_command(project) << " proposal reject "
+                      << preview.proposal_id.value << '\n';
+          }
+          if (!batch_review_file.empty()) {
+            std::cout << "Wrote every article and diff to "
+                      << kc::domain::path_to_utf8(std::filesystem::absolute(batch_review_file)) << '\n';
+          }
+          if (!batch.proposals.empty()) {
+            std::cout << "Review only: nothing is approved. Reject any you don't want, preview again, "
+                         "then approve this exact batch:\n" << approve << '\n';
+          }
+        }
+        return 0;
+      }
       const auto preview = kc::vault::PreviewService(project).preview(
           kc::domain::ProposalId{preview_proposal_id}, {.allow_overwrite_user_file = preview_overwrite});
       if (json_output) {
@@ -1953,6 +2431,10 @@ int main(const int argc, char** argv) {
         std::cout << output.dump() << '\n';
       } else if (!quiet) print_preview(preview, project);
       return preview.valid ? 0 : 5;
+    } catch (const InputError& error) {
+      if (json_output) std::cout << error_json("proposal preview", "invalid_input", error.what()).dump() << '\n';
+      else std::cerr << "kc proposal preview: " << error.what() << '\n';
+      return 2;
     } catch (const kc::vault::VaultError& error) {
       if (json_output) std::cout << error_json("proposal preview", vault_error_code(error.kind()), error.what()).dump() << '\n';
       else std::cerr << "kc proposal preview: " << error.what() << '\n';
@@ -2073,6 +2555,21 @@ int main(const int argc, char** argv) {
     try {
       discover_project_if_unspecified(project, *project_option,
                                       "proposal approve");
+      if (approve_all_pending) {
+        kc::vault::VaultWriter writer(project);
+        const auto approved = writer.approve_pending(approval_preview_token);
+        if (json_output) {
+          auto ids = nlohmann::json::array();
+          for (const auto& id : approved) ids.push_back(id.value);
+          std::cout << nlohmann::json{{"ok", true}, {"command", "proposal approve"},
+                                      {"result", {{"proposal_ids", ids}, {"status", "approved"}}}}.dump()
+                    << '\n';
+        } else if (!quiet) {
+          std::cout << "Approved " << approved.size() << " proposal(s); the vault is unchanged\n"
+                    << "Apply them: " << project_command(project) << " apply --all-approved\n";
+        }
+        return 0;
+      }
       const kc::domain::ProposalId proposal_id{approve_proposal_id};
       kc::vault::VaultWriter writer(project);
       writer.approve(proposal_id, approval_preview_token, {.allow_overwrite_user_file = approval_overwrite});
@@ -2155,6 +2652,47 @@ int main(const int argc, char** argv) {
     try {
       discover_project_if_unspecified(project, *project_option, "apply");
       kc::vault::VaultWriter writer(project);
+      if (apply_all_approved) {
+        const auto items = writer.apply_approved([&](const kc::vault::BatchApplyItem& item) {
+          if (item.outcome == kc::vault::BatchApplyOutcome::failed ||
+              item.outcome == kc::vault::BatchApplyOutcome::skipped) {
+            std::cerr << "kc apply: " << item.proposal_id.value << ": " << item.error << '\n';
+          } else if (!quiet && item.result) {
+            std::cerr << "applied " << kc::domain::path_to_utf8(item.result->vault_path) << '\n';
+          }
+        });
+        int exit_code = 0;
+        for (const auto& item : items) {
+          if (item.outcome == kc::vault::BatchApplyOutcome::failed && item.error_kind) {
+            exit_code = vault_exit_code(*item.error_kind);
+          }
+        }
+        const auto count = [&](const kc::vault::BatchApplyOutcome outcome) {
+          return std::ranges::count(items, outcome, &kc::vault::BatchApplyItem::outcome);
+        };
+        if (json_output) {
+          nlohmann::json output{{"ok", exit_code == 0}, {"command", "apply"},
+                                {"result", {{"proposals", batch_apply_json(items)}}}};
+          if (exit_code != 0) {
+            output["error"] = {{"code", "batch_incomplete"},
+                               {"message", "an apply failed; later proposals stay approved"}};
+          }
+          std::cout << output.dump() << '\n';
+        } else if (!quiet) {
+          if (items.empty()) std::cout << "No approved proposals.\n";
+          else {
+            std::cout << count(kc::vault::BatchApplyOutcome::applied) << " applied, "
+                      << count(kc::vault::BatchApplyOutcome::failed) << " failed, "
+                      << count(kc::vault::BatchApplyOutcome::skipped) << " skipped, "
+                      << count(kc::vault::BatchApplyOutcome::not_attempted) << " not attempted\n";
+          }
+          if (exit_code != 0) {
+            std::cout << "Each article is applied atomically on its own. Fix the failed one, "
+                         "then rerun to apply the rest.\n";
+          }
+        }
+        return exit_code;
+      }
       const auto result = writer.apply(
           kc::domain::ProposalId{apply_proposal_id},
           {.allow_overwrite_user_file = allow_overwrite_user_file});
