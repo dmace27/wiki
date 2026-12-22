@@ -11,7 +11,9 @@
 #include <algorithm>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <stdexcept>
+#include <utility>
 
 namespace kc::updates {
 namespace {
@@ -212,9 +214,12 @@ std::optional<nlohmann::json> review_changes(sqlite3* connection,
     if (legacy.next() && legacy.text(0) != "pending" && legacy.text(0) != "approved") {
       // Historical records remain inspectable; an unknown base is never
       // reconstructed or presented as a verified removal-free update.
-      return nlohmann::json{{"mode", "legacy_unverified"}, {"base_apply_run_id", nullptr},
+      // Construct in place: GCC's -Wconversion flags an implicit json to
+      // optional<json> conversion as ambiguous with json's own conversion.
+      return std::optional<nlohmann::json>(std::in_place, nlohmann::json{
+          {"mode", "legacy_unverified"}, {"base_apply_run_id", nullptr},
           {"base_managed_sha256", nullptr}, {"retained_claim_count", nullptr},
-          {"removed_claims", nullptr}, {"added_claims", nullptr}};
+          {"removed_claims", nullptr}, {"added_claims", nullptr}});
     }
     throw std::invalid_argument("update proposal has no base revision; compile and review a new proposal");
   }
@@ -234,9 +239,10 @@ std::optional<nlohmann::json> review_changes(sqlite3* connection,
   if (row.text(2) == "additive" && !removed.empty()) {
     throw std::invalid_argument("additive update discards approved content; compile again");
   }
-  return nlohmann::json{{"mode", row.text(2)}, {"base_apply_run_id", row.text(0)},
+  return std::optional<nlohmann::json>(std::in_place, nlohmann::json{
+      {"mode", row.text(2)}, {"base_apply_run_id", row.text(0)},
       {"base_managed_sha256", row.text(1)}, {"retained_claim_count", before.size() - removed.size()},
-      {"removed_claims", removed}, {"added_claims", added}};
+      {"removed_claims", removed}, {"added_claims", added}});
 }
 
 void validate_base(sqlite3* connection, const std::filesystem::path& root,
