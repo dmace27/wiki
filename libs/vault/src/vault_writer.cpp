@@ -1,6 +1,7 @@
 #include "kc/vault/vault_writer.hpp"
 #include "kc/vault/rendering.hpp"
 #include "kc/vault/preview.hpp"
+#include "kc/vault/source_copies.hpp"
 #include "kc/import/integrity.hpp"
 #include "kc/updates/article_updates.hpp"
 
@@ -343,30 +344,12 @@ std::string citation_key(const std::string_view section_key,
   return key;
 }
 
-std::filesystem::path source_vault_filename(const SourceReference &source) {
-  auto extension = domain::path_from_utf8(source.original_filename).extension();
-  if (extension.empty()) {
-    switch (source.source_kind) {
-    case domain::SourceKind::pdf:
-      extension = ".pdf";
-      break;
-    case domain::SourceKind::markdown:
-      extension = ".md";
-      break;
-    case domain::SourceKind::text:
-      extension = ".txt";
-      break;
-    }
-  }
-  // Both IDs make the destination immutable across later source versions.
-  return domain::path_from_utf8(source.source_id.value + "-" +
-                               source.source_version_id.value +
-                               domain::path_to_utf8(extension));
-}
-
+/// Load the citation rows of a proposal and the source copy each one links to.
+/// `vault_root` decides between an existing legacy copy and a readable name.
 CitationState load_citation_state(sqlite3 *connection,
                                   const ProposalRecord &proposal,
-                                  const domain::ProjectConfig &config) {
+                                  const domain::ProjectConfig &config,
+                                  const std::filesystem::path &vault_root) {
   Statement statement(
       connection,
       "SELECT pc.section_key, pc.block_index, pc.page_id, pc.start_char, "
@@ -416,8 +399,12 @@ CitationState load_citation_state(sqlite3 *connection,
       throw VaultError(VaultErrorKind::state_error,
                        "citation source path is not project-relative");
     }
-    source.vault_source_path =
-        config.vault.source_directory / source_vault_filename(source);
+    const auto extension =
+        source_copy_extension(source.original_filename, source.source_kind);
+    source.vault_source_path = choose_source_copy_path(
+        vault_root, config.vault,
+        legacy_source_copy_name(source.source_id, source.source_version_id, extension),
+        readable_source_copy_name(source.display_name, source.source_sha256, extension));
 
     const auto [found, inserted] =
         state.pages.emplace(source.page_id.value, std::move(source));
@@ -809,7 +796,7 @@ PreparedArticle prepare_article(sqlite3* connection,
     }
 
     const auto citation_state =
-        load_citation_state(connection, record, config);
+        load_citation_state(connection, record, config, root / config.paths.vault);
     validate_normalized_citations(record, citation_state);
     std::optional<std::string> previous_content;
     if (std::filesystem::exists(article_path)) {
@@ -941,18 +928,34 @@ RestoreState prepare_restore(storage::Database& database, const std::filesystem:
     throw VaultError(VaultErrorKind::validation_failed,"current article encoding must be repaired before reviewed restoration");
   }
   const auto proposal = load_proposal(database.native_handle(),state.proposal_id);
-  const auto citations = load_citation_state(database.native_handle(), proposal, config);
+  const auto citations = load_citation_state(database.native_handle(), proposal, config,
+                                             root / config.paths.vault);
   validate_normalized_citations(proposal,citations);
+  std::set<std::filesystem::path> planned;
   for (const auto& [page,source] : citations.pages) {
     static_cast<void>(page);
     source_import::verify_retained_file(root / config.paths.sources,root / source.stored_path,source.source_sha256);
-    const auto dest = config.paths.vault / source.vault_source_path;
-    if (is_within(root / state.destination, root / dest) || is_within(root / dest, root / state.destination)) {
-      throw VaultError(VaultErrorKind::unsafe_write,"restore article overlaps source copy storage");
+    // The snapshot's exact bytes may link to a legacy or a readable copy name,
+    // whichever existed when it was applied. Make sure each one it uses exists.
+    const auto extension = source_copy_extension(source.original_filename, source.source_kind);
+    std::vector<std::filesystem::path> targets;
+    for (const auto& name : {legacy_source_copy_name(source.source_id, source.source_version_id, extension),
+                             readable_source_copy_name(source.display_name, source.source_sha256, extension)}) {
+      const auto relative = config.vault.source_directory / name;
+      if (state.after.find("](" + source_link_target(relative)) != std::string::npos) targets.push_back(relative);
     }
-    if (std::filesystem::exists(root / dest)) {
-      source_import::verify_retained_file(root / config.paths.vault,root / dest,source.source_sha256);
-    } else state.copies.push_back({source.stored_path,dest,source.source_sha256});
+    if (targets.empty()) targets.push_back(source.vault_source_path);
+    for (const auto& target : targets) {
+      const auto dest = config.paths.vault / target;
+      if (is_within(root / state.destination, root / dest) || is_within(root / dest, root / state.destination)) {
+        throw VaultError(VaultErrorKind::unsafe_write,"restore article overlaps source copy storage");
+      }
+      if (std::filesystem::exists(root / dest)) {
+        source_import::verify_retained_file(root / config.paths.vault,root / dest,source.source_sha256);
+      } else if (planned.insert(dest).second) {
+        state.copies.push_back({source.stored_path,dest,source.source_sha256});
+      }
+    }
   }
   const auto evidence = verify_proposal_evidence(database.native_handle(),root,config,state.proposal_id);
   const nlohmann::json binding{{"restore_run",run.value},{"article",state.article_id.value},
@@ -1120,10 +1123,13 @@ ApplyResult VaultWriter::apply(const domain::ProposalId &proposal_id,
     // Journal creation precedes backups/source copies/staging. Existing source
     // copies are never listed as owned artifacts and survive a rollback.
     std::vector<storage::FileCopy> copies;
+    std::set<std::filesystem::path> planned;
     for (const auto& [page, source] : citation_state.pages) {
       static_cast<void>(page);
       const auto destination = config_.paths.vault / source.vault_source_path;
-      if (!std::filesystem::exists(project_root_ / destination)) {
+      // Pages of one source share a copy; list it in the journal only once.
+      if (!std::filesystem::exists(project_root_ / destination) &&
+          planned.insert(destination).second) {
         copies.push_back({source.stored_path, destination, source.source_sha256});
       }
     }

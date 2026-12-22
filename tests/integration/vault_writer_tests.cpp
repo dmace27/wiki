@@ -9,6 +9,7 @@
 #include "kc/import/source_importer.hpp"
 #include "kc/storage/database.hpp"
 #include "kc/storage/project_initializer.hpp"
+#include "kc/vault/maintenance.hpp"
 #include "kc/vault/vault_writer.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -23,6 +24,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace {
 
@@ -1493,3 +1495,193 @@ TEST_CASE("a concurrent project opener reconciles committed cleanup without raci
   no_active_artifacts(root);
 }
 #endif
+
+namespace {
+
+/// Apply the fixture's create proposal and return its result.
+kc::vault::ApplyResult apply_fixture(const std::filesystem::path& root, kc::storage::Database& database,
+                                     ProposalFixture& fixture) {
+  fixture = seed_create_proposal(root, database);
+  kc::vault::VaultWriter writer(root);
+  kc::test::approve_preview(writer, fixture.proposal_id);
+  return writer.apply(fixture.proposal_id);
+}
+
+std::filesystem::path readable_copy(const ProposalFixture& fixture) {
+  return "vault/_sources/probability-notes (" + fixture.imported.version.sha256.substr(0, 12) + ").pdf";
+}
+
+std::filesystem::path legacy_copy(const ProposalFixture& fixture) {
+  return "vault/_sources/" + fixture.imported.source.source_id.value + "-" +
+         fixture.imported.version.source_version_id.value + ".pdf";
+}
+
+std::size_t file_count(const std::filesystem::path& directory) {
+  return static_cast<std::size_t>(std::ranges::distance(
+      std::filesystem::directory_iterator(directory), std::filesystem::directory_iterator{}));
+}
+
+std::vector<std::string> issue_codes(const kc::vault::VaultCheckReport& report) {
+  std::vector<std::string> codes;
+  for (const auto& issue : report.issues) codes.push_back(issue.code);
+  return codes;
+}
+
+}  // namespace
+
+TEST_CASE("source copies get readable names that updates keep and share", "[source-copies]") {
+  kc::test::TemporaryDirectory temporary;
+  const auto root = temporary.path() / "project";
+  const auto initialized = kc::storage::initialize_project(init_options(root));
+  kc::storage::Database database(initialized.state_path);
+  ProposalFixture fixture;
+  const auto created = apply_fixture(root, database, fixture);
+
+  REQUIRE(std::filesystem::is_regular_file(root / readable_copy(fixture)));
+  CHECK_FALSE(std::filesystem::exists(root / legacy_copy(fixture)));
+  const auto link = "](_sources/probability-notes%20%28" +
+                    fixture.imported.version.sha256.substr(0, 12) + "%29.pdf#page=3)";
+  CHECK(read_file(root / created.vault_path).find(link) != std::string::npos);
+
+  kc::vault::VaultWriter writer(root);
+  const auto update = seed_update_proposal(database, fixture.page_id, created.article_id);
+  kc::test::approve_preview(writer, update);
+  const auto updated = writer.apply(update);
+  CHECK(read_file(root / updated.vault_path).find(link) != std::string::npos);
+  CHECK(file_count(root / "vault/_sources") == 1U);
+}
+
+TEST_CASE("an existing legacy source copy keeps its name and is not copied again", "[source-copies]") {
+  kc::test::TemporaryDirectory temporary;
+  const auto root = temporary.path() / "project";
+  const auto initialized = kc::storage::initialize_project(init_options(root));
+  kc::storage::Database database(initialized.state_path);
+  auto fixture = seed_create_proposal(root, database);
+  std::filesystem::create_directories(root / "vault/_sources");
+  std::filesystem::copy_file(root / fixture.imported.version.stored_path, root / legacy_copy(fixture));
+
+  kc::vault::VaultWriter writer(root);
+  kc::test::approve_preview(writer, fixture.proposal_id);
+  const auto created = writer.apply(fixture.proposal_id);
+  const auto legacy_link = "](" + kc::domain::path_to_utf8(legacy_copy(fixture).lexically_relative("vault")) + "#page=3)";
+  CHECK(read_file(root / created.vault_path).find(legacy_link) != std::string::npos);
+  CHECK(file_count(root / "vault/_sources") == 1U);
+
+  // Restoring a revision whose links use the legacy name brings that copy back,
+  // even though new links would now use the readable name.
+  const auto update = seed_update_proposal(database, fixture.page_id, created.article_id);
+  kc::test::approve_preview(writer, update);
+  static_cast<void>(writer.apply(update));
+  std::filesystem::remove(root / legacy_copy(fixture));
+  const auto review = writer.restore_preview(created.apply_run_id);
+  static_cast<void>(writer.restore(created.apply_run_id, review.at("preview_sha256").get<std::string>()));
+  CHECK(std::filesystem::is_regular_file(root / legacy_copy(fixture)));
+  CHECK(kc::vault::VaultMaintenance(root).check().ok());
+}
+
+TEST_CASE("vault check reports user edits and reindex brings search up to date", "[vault-maintenance]") {
+  kc::test::TemporaryDirectory temporary;
+  const auto root = temporary.path() / "project";
+  const auto initialized = kc::storage::initialize_project(init_options(root));
+  kc::storage::Database database(initialized.state_path);
+  ProposalFixture fixture;
+  const auto created = apply_fixture(root, database, fixture);
+  const auto article = root / created.vault_path;
+  kc::vault::VaultMaintenance maintenance(root);
+
+  auto report = maintenance.check();
+  CHECK(report.articles_checked == 1U);
+  CHECK(report.issues.empty());
+  CHECK(report.source_copies.directory == "vault/_sources");
+  CHECK(report.source_copies.files == 1U);
+  CHECK(report.source_copies.bytes == std::filesystem::file_size(root / readable_copy(fixture)));
+  CHECK(report.source_copies.unlinked.empty());
+
+  // A note outside the managed section only makes search stale.
+  const auto original = read_file(article);
+  write_file(article, original + "\nMy own zanzibar note.\n");
+  report = maintenance.check();
+  CHECK(report.ok());
+  CHECK(issue_codes(report) == std::vector<std::string>{"search_stale"});
+  CHECK(kc::search::SearchIndex(root).search("zanzibar").empty());
+  const auto reindexed = maintenance.reindex();
+  CHECK(reindexed.reindexed == 1U);
+  CHECK(reindexed.skipped.empty());
+  CHECK(maintenance.check().issues.empty());
+  CHECK(kc::search::SearchIndex(root).search("zanzibar").size() == 1U);
+
+  // Edits inside the managed section block updates, so they are errors.
+  auto managed_edit = read_file(article);
+  managed_edit.replace(managed_edit.find("moves between states"), 5, "jumps");
+  write_file(article, managed_edit);
+  report = maintenance.check();
+  CHECK_FALSE(report.ok());
+  CHECK(issue_codes(report) == std::vector<std::string>{"managed_section_changed", "search_stale"});
+  write_file(article, original);
+
+  // Changed compiler-owned frontmatter is an error, and reindex keeps the old entry.
+  auto renamed = original;
+  renamed.replace(renamed.find("title: \"Markov Chains\""), 22, "title: \"Markov Things\"");
+  write_file(article, renamed);
+  report = maintenance.check();
+  CHECK(issue_codes(report) == std::vector<std::string>{"frontmatter_changed", "search_stale"});
+  const auto skipped = maintenance.reindex();
+  CHECK(skipped.reindexed == 0U);
+  REQUIRE(skipped.skipped.size() == 1U);
+  CHECK(skipped.skipped.front().code == "frontmatter_changed");
+  CHECK(kc::search::SearchIndex(root).search("zanzibar").size() == 1U);
+  write_file(article, original);
+  static_cast<void>(maintenance.reindex());
+
+  // A copy of the article is a duplicate; a deleted source copy breaks links.
+  std::filesystem::copy_file(article, root / "vault/Markov Chains copy.md");
+  std::filesystem::remove(root / readable_copy(fixture));
+  report = maintenance.check();
+  CHECK(issue_codes(report) == std::vector<std::string>{"article_duplicate", "source_copy_missing"});
+  CHECK(report.issues.back().path == readable_copy(fixture));
+  CHECK(report.source_copies.files == 0U);
+}
+
+TEST_CASE("reindex records an article the user moved inside the vault", "[vault-maintenance]") {
+  kc::test::TemporaryDirectory temporary;
+  const auto root = temporary.path() / "project";
+  const auto initialized = kc::storage::initialize_project(init_options(root));
+  kc::storage::Database database(initialized.state_path);
+  ProposalFixture fixture;
+  const auto created = apply_fixture(root, database, fixture);
+  std::filesystem::create_directories(root / "vault/Probability");
+  const std::filesystem::path moved = "vault/Probability/Markov Chains.md";
+  std::filesystem::rename(root / created.vault_path, root / moved);
+  // Obsidian folders such as .trash are ignored, so they never count as copies.
+  std::filesystem::create_directories(root / "vault/.trash");
+  std::filesystem::copy_file(root / moved, root / "vault/.trash/Markov Chains.md");
+
+  kc::vault::VaultMaintenance maintenance(root);
+  auto report = maintenance.check();
+  CHECK(report.ok());
+  CHECK(issue_codes(report) == std::vector<std::string>{"article_moved"});
+  CHECK(report.issues.front().path == moved);
+
+  const auto result = maintenance.reindex();
+  REQUIRE(result.moved.size() == 1U);
+  CHECK(result.moved.front().from == created.vault_path);
+  CHECK(result.moved.front().to == moved);
+  CHECK(database.scalar_text("SELECT vault_path FROM articles") == kc::domain::path_to_utf8(moved));
+  CHECK(maintenance.check().issues.empty());
+  const auto found = kc::search::SearchIndex(root).search("Markov Chains");
+  REQUIRE_FALSE(found.empty());
+  CHECK(found.front().vault_path == moved);
+
+  // Later updates write to the new location and keep the managed rules.
+  kc::vault::VaultWriter writer(root);
+  const auto update = seed_update_proposal(database, fixture.page_id, created.article_id);
+  kc::test::approve_preview(writer, update);
+  CHECK(writer.apply(update).vault_path == moved);
+  CHECK_FALSE(std::filesystem::exists(root / created.vault_path));
+
+  // A missing article with no copy anywhere is an error that reindex skips.
+  std::filesystem::remove(root / moved);
+  report = maintenance.check();
+  CHECK(issue_codes(report) == std::vector<std::string>{"article_missing"});
+  CHECK(maintenance.reindex().skipped.size() == 1U);
+}

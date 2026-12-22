@@ -3,6 +3,8 @@
 add_library(kc_vault STATIC
   src/vault_writer.cpp
   src/rendering.cpp
+  src/source_copies.cpp
+  src/maintenance.cpp
 )
 
 add_library(kc::vault ALIAS kc_vault)

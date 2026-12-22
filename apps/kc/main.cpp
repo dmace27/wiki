@@ -14,6 +14,7 @@
 #include "kc/storage/project_initializer.hpp"
 #include "kc/vault/vault_writer.hpp"
 #include "kc/vault/preview.hpp"
+#include "vault_commands.hpp"
 
 #include <CLI/CLI.hpp>
 #include <nlohmann/json.hpp>
@@ -1181,6 +1182,16 @@ int main(const int argc, char** argv) {
   bool keep_user_file = false;
   recover_command->add_flag("--keep-user-file",keep_user_file,"Archive interrupted journal, preserve current user bytes and retain recovery artifacts");
 
+  auto* vault_command = app.add_subcommand("vault", "Check the vault or rebuild its search index");
+  vault_command->fallthrough();
+  vault_command->require_subcommand(1);
+  auto* vault_check_command = vault_command->add_subcommand(
+      "check", "Report missing, moved, or edited articles, broken source links, and source disk use");
+  vault_check_command->fallthrough();
+  auto* vault_reindex_command = vault_command->add_subcommand(
+      "reindex", "Rebuild search from the current article files and record moved articles");
+  vault_reindex_command->fallthrough();
+
   auto* search_command = app.add_subcommand(
       "search", "Search generated article titles, aliases, and body text");
   search_command->fallthrough();
@@ -1936,6 +1947,23 @@ int main(const int argc, char** argv) {
       return vault_exit_code(error.kind());
     } catch (const std::exception& error) {
       if (json_output) std::cout << error_json(command,"state_error",error.what()).dump() << '\n';
+      else std::cerr << "kc " << command << ": " << error.what() << '\n';
+      return 6;
+    }
+  }
+
+  if (*vault_check_command || *vault_reindex_command) {
+    const std::string command = *vault_check_command ? "vault check" : "vault reindex";
+    try {
+      discover_project_if_unspecified(project, *project_option, command);
+      return *vault_check_command ? kc::cli::run_vault_check(project, json_output, quiet)
+                                  : kc::cli::run_vault_reindex(project, json_output, quiet);
+    } catch (const kc::vault::VaultError& error) {
+      if (json_output) std::cout << error_json(command, vault_error_code(error.kind()), error.what()).dump() << '\n';
+      else std::cerr << "kc " << command << ": " << error.what() << '\n';
+      return vault_exit_code(error.kind());
+    } catch (const std::exception& error) {
+      if (json_output) std::cout << error_json(command, "state_error", error.what()).dump() << '\n';
       else std::cerr << "kc " << command << ": " << error.what() << '\n';
       return 6;
     }

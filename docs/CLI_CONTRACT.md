@@ -39,6 +39,8 @@ Every command accepts:
 | `kc proposal reject` | `PROPOSAL_ID [--reason TEXT]` | Reject pending or unused approved work; no vault write. |
 | `kc apply` | `PROPOSAL_ID [--allow-overwrite-user-file]` | Atomically write an approved proposal and update citations/search. The flag is required to replace an untracked colliding file. |
 | `kc search` | `QUERY [--limit N]` | Search article title, aliases, and readable body text (no frontmatter or Markdown escapes) using local FTS5. Run `kc init` once to convert entries indexed by older releases (migration 012). |
+| `kc vault check` | none | Read-only: report missing, moved, or duplicated articles, changed frontmatter or managed sections, stale search, broken source copies, and source-copy disk use. |
+| `kc vault reindex` | none | Rebuild search from the current article files, and record articles moved inside the vault. Writes no Markdown. |
 | `kc open` | `ARTICLE_ID` | Deferred platform integration to open a vault article in Obsidian. |
 | `kc serve` | `[--port PORT]` | Deferred loopback review/search UI server. |
 
@@ -136,6 +138,33 @@ exit code is the highest failure: 2 for project problems (configuration,
 paths, schema version), 4 for external tools or the model, and 6 for an
 unreadable database. When any check fails, JSON includes both `result.checks`
 and an `error` with code `checks_failed`.
+
+## Vault check and search reindex
+
+`kc vault check` and `kc vault reindex` handle articles edited or moved in
+Obsidian. Both open the state database like other commands, so interrupted
+applies are recovered first, and neither writes Markdown or source files.
+[Source copies and vault maintenance](VAULT_MAINTENANCE.md) lists every issue
+code and the JSON shapes.
+
+`vault check` JSON `result` holds `articles_checked`, `errors`, `warnings`,
+`issues` (each with `code`, `severity` of `error`, `warning`, or `info`,
+`article_id`, `title`, `path`, `message`, and `fix`), and `source_copies`
+(`directory`, `files`, `bytes`, `unlinked`). It exits 0 when there are no
+errors and 5 with code `checks_failed` otherwise. Warnings such as
+`search_stale` and `article_moved` don't fail it.
+
+`vault reindex` replaces each article's search entry with its current file and
+frontmatter aliases in one transaction. An article whose file is missing but
+whose `article_id` appears in exactly one other Markdown file in the vault is
+recorded at that path, after apply's destination checks. JSON `result` holds
+`reindexed`, `moved` (`article_id`, `from`, `to`), and `skipped` (issues). It
+exits 0, or 5 with code `reindex_incomplete` if any article was skipped and
+kept its previous entry. Outside a project both exit 2.
+
+Article footnotes link to source copies named
+`<display name> (<12 hex digits of SHA-256>).<ext>`; legacy `SRC-VER.<ext>`
+copies keep being used where they exist.
 
 ## Output and exit behavior
 

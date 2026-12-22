@@ -26,7 +26,8 @@ rule, also included in the model prompt. Edit aliases in Obsidian or the Markdow
 file to change them. At each successful apply, the writer parses the completed
 article with yaml-cpp and indexes its effective aliases, rather than the update
 proposal's suggestions. Thus Obsidian and the CLI see the same alias list.
-Manual changes between applications are not automatically reindexed.
+Manual changes between applications are not automatically reindexed; run
+`kc vault reindex` to index them ([vault maintenance](VAULT_MAINTENANCE.md)).
 
 Aliases must be a sequence of nonempty, single-line YAML strings. Ordinary
 legacy plain aliases such as `Markov chain` remain accepted. Quote values that
