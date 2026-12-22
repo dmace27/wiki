@@ -86,6 +86,20 @@ for a fresh attempt. Pages that attempted OCR retain method `ocr`, including
 after correction. The retained image path contains the immutable extraction
 run ID, whose `extraction_runs.ocr_provider` column identifies the engine.
 
+Every Poppler and Tesseract child process has a time limit, so a stuck program
+cannot hang extraction. When a limit passes, kc kills the program with SIGKILL:
+
+| Program | Limit | When it times out |
+| --- | --- | --- |
+| `pdftoppm` | 1800 s for the whole PDF | Extraction fails with exit 4: "Poppler page rendering (pdftoppm) timed out after 1800 s". It renders every page in one run, so no page can be kept. |
+| `pdftotext` | 120 s per page | The page has no native text and goes to OCR, as when `pdftotext` fails. |
+| `tesseract` | 120 s per page | That page is stored as `failed`, with "Tesseract OCR timed out after 120 s" as its OCR error; the other pages continue. |
+
+The limits are `default_render_command_timeout` and
+`default_page_command_timeout` in `adapters.hpp`. Apple Vision runs inside the
+kc process, not as a child process, and has no time limit. Timeouts don't change
+recognition, so they don't affect the formula benchmark.
+
 Both PDF and OCR integrations are interfaces. Tests inject deterministic local
 adapters and command runners without contacting external services.
 
