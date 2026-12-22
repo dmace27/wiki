@@ -109,7 +109,7 @@ CMake version for a warning-free build.
 
 See [the dated clean-build evidence](docs/DEVELOPMENT_BASELINE.md) for dependency
 versions, test results, and the release smoke check. [CI and releases](docs/RELEASING.md)
-describes the GitHub Actions workflow and the proposed release tarball.
+describes the GitHub Actions workflow.
 
 ### Keep personal files out of Git
 

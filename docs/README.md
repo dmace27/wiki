@@ -9,7 +9,7 @@ relevant document and explain the migration.
 | [Your first project](FIRST_PROJECT.md) | Step-by-step path from install to a first article in Obsidian. Start here as a new user. |
 | [Architecture](ARCHITECTURE.md) | System boundaries, stack, project layout, and safety rules. |
 | [Development baseline](DEVELOPMENT_BASELINE.md) | Persistent dependency bootstrap, selected target/tool versions, and clean preset verification. |
-| [CI and releases](RELEASING.md) | GitHub Actions jobs, why the test suite needs no models, and the proposed release tarball. |
+| [CI and releases](RELEASING.md) | GitHub Actions jobs, why the test suite needs no models, and why there are no packaged releases. |
 | [Project status](../STATUS.md) | Latest end-to-end test results and the prioritized remaining work. |
 | [CLI contract](CLI_CONTRACT.md) | Command names, arguments, output conventions, and MVP workflow. |
 | [Strict JSON contracts](JSON_CONTRACTS.md) | Integer-token bounds, authoritative schemas, meaningful sections, and Task 5 verification. |
