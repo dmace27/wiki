@@ -85,8 +85,9 @@ class Extractor {
       const ExtractionOcrOverride& ocr_override = {});
 
   /// Recheck only the pages of the newest version whose status is `failed`,
-  /// using their existing images: a page that is blank becomes `blank`, and
-  /// one OCR can now read becomes pending review. Every other page, reviewed
+  /// using their existing images and the same decision as `extract`: a page OCR
+  /// can now read becomes pending review, and one where OCR finds nothing
+  /// becomes `blank` if its image is. Every other page, reviewed
   /// or not, keeps its text, status, and identity. This repairs pages that
   /// failed before blank pages had their own status, without `force`, which
   /// would discard reviews. Returns all current pages; with no failed page,

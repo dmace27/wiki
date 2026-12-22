@@ -82,8 +82,9 @@ Missing or failing tools can produce exit code 4 and a failed
 `extraction_runs` record. When rendering succeeds but OCR fails, the page image
 and an explicit failed page row are retained for later review, a `--force`
 retry, or `--retry-failed`, which rechecks only failed pages from their
-retained images (blank detection, then OCR) and keeps every other page. The CLI and run record include the first failed page's safe diagnostic
-for a fresh attempt. Pages that attempted OCR retain method `ocr`, including
+retained images (OCR first, then blank detection if OCR finds no text, as in a
+normal extraction) and keeps every other page. The CLI and run record include
+the first failed page's safe diagnostic for a fresh attempt. Pages that attempted OCR retain method `ocr`, including
 after correction. The retained image path contains the immutable extraction
 run ID, whose `extraction_runs.ocr_provider` column identifies the engine.
 

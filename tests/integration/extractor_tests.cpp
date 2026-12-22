@@ -1,4 +1,5 @@
 #include "kc/extraction/extractor.hpp"
+#include "kc/extraction/blank_page.hpp"
 #include "kc/compiler/compiler.hpp"
 #include "kc/domain/id.hpp"
 #include "kc/import/source_importer.hpp"
@@ -572,15 +573,18 @@ class NoTextOcrProvider final : public kc::extraction::OcrProvider {
   }
 };
 
-/// Reads the same caption from every page it is asked about.
+/// Reads the same caption from every page it is asked about, except images
+/// named in `unreadable`, where the engine itself fails.
 class CaptionOcrProvider final : public kc::extraction::OcrProvider {
  public:
   [[nodiscard]] std::string_view name() const noexcept override { return "caption"; }
   [[nodiscard]] kc::extraction::OcrResult recognize(const std::filesystem::path& image) override {
     images.push_back(image);
+    if (image.filename() == unreadable) throw kc::extraction::AdapterError("intentional failure");
     return {.succeeded = true, .text = "Drawing caption"};
   }
   std::vector<std::filesystem::path> images;
+  std::string unreadable;
 };
 
 }  // namespace
@@ -649,15 +653,18 @@ TEST_CASE("retrying failed pages rechecks only them and keeps reviews", "[blank-
 
   auto ocr = std::make_unique<CaptionOcrProvider>();
   auto* caption = ocr.get();
+  caption->unreadable = "page-0001.png";
   kc::extraction::Extractor extractor(root, std::make_unique<FailingPdfAdapter>(), std::move(ocr));
   // The renderer fails if called: a retry reads the images it already has.
   const auto retried = extractor.retry_failed_pages(source);
   CHECK_FALSE(retried.reused);
   CHECK(retried.retried_pages == 2U);
   CHECK(retried.failed_pages == 0U);
-  // The cover is blank without asking OCR; the drawing is read again.
-  REQUIRE(caption->images.size() == 1U);
-  CHECK(caption->images.front().filename() == "page-0002.png");
+  // OCR sees both failed pages, and only them. It fails on the cover, so the
+  // blank check decides there, as it does in a normal extraction.
+  REQUIRE(caption->images.size() == 2U);
+  CHECK(caption->images[0].filename() == "page-0001.png");
+  CHECK(caption->images[1].filename() == "page-0002.png");
 
   const auto pages = reviewer.review_extraction(source).pages;
   REQUIRE(pages.size() == 3U);
@@ -674,7 +681,59 @@ TEST_CASE("retrying failed pages rechecks only them and keeps reviews", "[blank-
   const auto again = extractor.retry_failed_pages(source);
   CHECK(again.reused);
   CHECK(again.retried_pages == 0U);
-  CHECK(caption->images.size() == 1U);
+  CHECK(caption->images.size() == 2U);
+}
+
+TEST_CASE("a retry keeps text OCR reads from a page that looks blank", "[blank-page][retry-failed]") {
+  using kc::domain::TextStatus;
+  kc::test::TemporaryDirectory temporary;
+  const auto root = temporary.path() / "project";
+  const auto initialized = kc::storage::initialize_project(init_options(root));
+  const auto pdf_path = temporary.path() / "notes.pdf";
+  write_file(pdf_path, "%PDF cover fixture");
+  kc::source_import::SourceImporter importer(root);
+
+  // What a normal extraction decides when OCR can read the cover.
+  const auto fresh = importer.import_file(pdf_path).source.source_id;
+  const auto normal = kc::extraction::Extractor(root, std::make_unique<CoverPdfAdapter>(),
+                                                std::make_unique<CaptionOcrProvider>())
+                          .extract(fresh);
+  REQUIRE(normal.pages.size() == 3U);
+
+  // The same document, whose cover and drawing failed earlier, with the typed
+  // page reviewed since.
+  const auto source = importer.import_file(pdf_path).source.source_id;
+  static_cast<void>(kc::extraction::Extractor(root, std::make_unique<CoverPdfAdapter>(),
+                                              std::make_unique<NoTextOcrProvider>())
+                        .extract(source));
+  {
+    kc::storage::Database database(initialized.state_path);
+    database.execute("UPDATE source_pages SET text_status = 'failed' WHERE text_status = 'blank'");
+  }
+  kc::review::ReviewService reviewer(root);
+  static_cast<void>(reviewer.correct_page_text(source, 3, "Reviewed typed page\n"));
+  const auto before = reviewer.review_extraction(source).pages;
+  // Without this, the test would not show that OCR takes precedence.
+  REQUIRE(before[0].text_status == TextStatus::failed);
+  REQUIRE(kc::extraction::is_blank_page(root / before[0].image_path.value()));
+
+  const auto retried = kc::extraction::Extractor(root, std::make_unique<FailingPdfAdapter>(),
+                                                 std::make_unique<CaptionOcrProvider>())
+                           .retry_failed_pages(source);
+  CHECK(retried.retried_pages == 2U);
+  CHECK(retried.failed_pages == 0U);
+  const auto after = reviewer.review_extraction(source).pages;
+  for (const std::size_t index : {0U, 1U}) {
+    CHECK(after[index].text_status == TextStatus::ocr_unreviewed);
+    CHECK(after[index].text == "Drawing caption");
+    CHECK(after[index].text_status == normal.pages[index].text_status);
+    CHECK(after[index].text == normal.pages[index].text);
+    CHECK(after[index].extraction_method == normal.pages[index].extraction_method);
+  }
+  CHECK(after[2].text_status == TextStatus::reviewed);
+  CHECK(after[2].text == "Reviewed typed page\n");
+  CHECK(after[2].page_id == before[2].page_id);
+  CHECK(after[2].image_sha256 == before[2].image_sha256);
 }
 
 TEST_CASE("a failed page that is still unreadable stays failed after a retry", "[retry-failed]") {

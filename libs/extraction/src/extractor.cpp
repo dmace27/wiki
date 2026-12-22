@@ -419,6 +419,42 @@ bool has_visible_text(const std::string_view text) {
   });
 }
 
+/// Read a `failed` page's image with OCR and set its text, status, and method.
+/// Normal extraction and `--retry-failed` share this decision: any visible OCR
+/// text wins, and only when OCR fails or finds none does the blank check run.
+/// Returns a diagnostic when the page stays failed.
+std::optional<std::string> read_page_with_ocr(domain::ExtractedPage& page,
+                                              const std::filesystem::path& image,
+                                              OcrProvider& ocr_provider) {
+  page.extraction_method = domain::ExtractionMethod::ocr;
+  std::string failure;
+  try {
+    auto ocr = ocr_provider.recognize(image);
+    if (!domain::is_valid_source_text(ocr.text)) {
+      throw ExtractionError(ExtractionErrorKind::adapter_error,
+                            "OCR text must be UTF-8 without embedded NULs");
+    }
+    if (!ocr.succeeded) {
+      failure = std::move(ocr.error_message);
+    } else if (has_visible_text(ocr.text)) {
+      page.text = std::move(ocr.text);
+      page.text_status = domain::TextStatus::ocr_unreviewed;
+      return std::nullopt;
+    }
+  } catch (const AdapterError&) {
+    // Adapter exceptions can contain paths. Keep the failure local to the
+    // page and retain its image for correction or retry.
+  }
+  // Finding no text is only a failure if the page has something on it.
+  if (is_blank_page(image)) {
+    page.text.clear();
+    page.text_status = domain::TextStatus::blank;
+    return std::nullopt;
+  }
+  return "Page " + std::to_string(page.page_number) + " (" + std::string(ocr_provider.name()) +
+         "): " + (failure.empty() ? "no usable OCR text" : failure);
+}
+
 void insert_run(sqlite3* connection, const domain::RunId& run_id,
                 const SourceRecord& source, const std::string_view extractor,
                 const std::optional<std::string_view> ocr_provider) {
@@ -829,34 +865,8 @@ ExtractionResult Extractor::extract(
           page.text_status = domain::TextStatus::native;
           page.extraction_method = domain::ExtractionMethod::native;
         } else {
-          page.extraction_method = domain::ExtractionMethod::ocr;
-          std::string failure;
-          try {
-            auto ocr = ocr_provider.recognize(rendered.image_path);
-            if (!domain::is_valid_source_text(ocr.text)) {
-              throw ExtractionError(ExtractionErrorKind::adapter_error,
-                                    "OCR text must be UTF-8 without embedded NULs");
-            }
-            if (!ocr.succeeded) {
-              failure = std::move(ocr.error_message);
-            } else if (has_visible_text(ocr.text)) {
-              page.text = std::move(ocr.text);
-              page.text_status = domain::TextStatus::ocr_unreviewed;
-            }
-          } catch (const AdapterError&) {
-            // Adapter exceptions can contain paths. Keep the failure local to
-            // the page and retain its image for correction or retry.
-          }
-          // Finding no text is only a failure if the page has something on it.
-          if (page.text_status == domain::TextStatus::failed &&
-              is_blank_page(rendered.image_path)) {
-            page.text_status = domain::TextStatus::blank;
-          }
-          if (page.text_status == domain::TextStatus::failed && ocr_error.empty()) {
-            ocr_error = "Page " + std::to_string(page.page_number) + " (" +
-                        std::string(ocr_provider.name()) + "): " +
-                        (failure.empty() ? "no usable OCR text" : failure);
-          }
+          const auto failure = read_page_with_ocr(page, rendered.image_path, ocr_provider);
+          if (failure && ocr_error.empty()) ocr_error = *failure;
         }
         pages.push_back(std::move(page));
       }
@@ -956,34 +966,8 @@ ExtractionResult Extractor::retry_failed_pages(const domain::SourceId& source_id
       // A text page has no image to read again; it stays failed.
       if (page.text_status != domain::TextStatus::failed || !page.image_path) continue;
       const auto image = project_root_ / *page.image_path;
-      std::string failure;
-      if (is_blank_page(image)) {
-        page.text = {};
-        page.text_status = domain::TextStatus::blank;
-      } else {
-        try {
-          auto ocr = ocr_provider.recognize(image);
-          if (!domain::is_valid_source_text(ocr.text)) {
-            throw ExtractionError(ExtractionErrorKind::adapter_error,
-                                  "OCR text must be UTF-8 without embedded NULs");
-          }
-          if (!ocr.succeeded) {
-            failure = std::move(ocr.error_message);
-          } else if (has_visible_text(ocr.text)) {
-            page.text = std::move(ocr.text);
-            page.text_status = domain::TextStatus::ocr_unreviewed;
-            page.extraction_method = domain::ExtractionMethod::ocr;
-          }
-        } catch (const AdapterError&) {
-          // Adapter messages can contain paths; report the page instead.
-        }
-      }
-      if (page.text_status == domain::TextStatus::failed) {
-        if (ocr_error.empty()) {
-          ocr_error = "Page " + std::to_string(page.page_number) + " (" +
-                      std::string(ocr_provider.name()) + "): " +
-                      (failure.empty() ? "no usable OCR text" : failure);
-        }
+      if (const auto failure = read_page_with_ocr(page, image, ocr_provider)) {
+        if (ocr_error.empty()) ocr_error = *failure;
         continue;
       }
       changed.push_back(index);

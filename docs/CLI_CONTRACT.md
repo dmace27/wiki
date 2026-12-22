@@ -251,9 +251,10 @@ If OCR finds no text and the image shows only its background, the page's
 Extraction JSON includes the persisted `force_ocr` override on successful runs.
 
 `kc extract SOURCE_ID --retry-failed` rechecks only the pages whose status is
-`failed`, using their retained images: a blank image becomes `blank` without
-OCR, and other pages are read again by the source's OCR engine, becoming
-pending review if text is found. Every other page keeps its text, status,
+`failed`, using their retained images. It makes the same decision as a normal
+extraction: the source's OCR engine reads the page first, and any text it finds
+makes the page pending review. Only when OCR fails or finds no text is the image
+checked, and a page showing nothing but its background becomes `blank`. Every other page keeps its text, status,
 review, and identity; rechecked pages keep their identity too. This repairs
 pages that failed before the `blank` status existed (projects extracted before
 migration 011) without `--force`. With no failed page nothing runs. Pages that
