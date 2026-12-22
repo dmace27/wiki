@@ -96,7 +96,7 @@ a project-relative `path`, a `message`, and a `fix`.
 | `source_copy_changed` | error | A linked source copy's bytes differ from the imported source, or it is a symlink. |
 | `article_moved` | warning | The recorded file is gone, but exactly one other Markdown file has its `article_id`. Run `kc vault reindex`. |
 | `article_duplicate` | warning | Another file has the same `article_id`, for example a copy made in Obsidian. kc only updates the recorded file. |
-| `search_missing`, `search_stale` | warning | The search entry is missing, or doesn't match the current file and aliases. Run `kc vault reindex`. |
+| `search_missing`, `search_stale` | warning | The search entry is missing, or differs from the entry reindex would write now: the tracked title, the frontmatter aliases, and the readable body of the current file. Run `kc vault reindex`. |
 | `article_untracked` | info | A file has kc frontmatter for an article kc does not track. |
 
 Notes you add outside the managed section are fine. They only make search
@@ -120,8 +120,11 @@ there is at least one error. JSON output:
 
 Rebuilds every article's search entry from its current file, in one SQLite
 transaction: the title kc tracks, the aliases in the file's frontmatter, and the
-whole file as the body. This is the same content an apply indexes, so manual
-notes and alias edits become searchable.
+file's readable body (`domain::searchable_text`: no frontmatter, ownership
+markers, footnotes, link targets, or Markdown escapes). Apply, restore, and
+reindex build the entry with the same code, so manual notes and alias edits
+become searchable, frontmatter does not, and `kc vault check` reports the entry
+as current right after a reindex.
 
 If an article's recorded file is missing and exactly one Markdown file in the
 vault has its `article_id`, reindex records that file as the article's new

@@ -142,8 +142,9 @@ frontmatter, HTML comments (including the ownership markers), footnote
 references and definitions, block markers, wiki-link and link targets,
 emphasis markers, and escape backslashes are removed, and math is kept as
 written. Title and aliases are indexed in their own columns. Apply, restore,
-and migration 012 all use the same conversion, `domain::searchable_text`, which
-a future vault reindex should reuse. Projects indexed by older releases are
+migration 012, and `kc vault reindex` all use the same conversion,
+`domain::searchable_text`, and `kc vault check` compares stored entries against
+it. Projects indexed by older releases are
 upgraded by `kc init` (see [state database](STATE_DATABASE.md)); until then,
 `kc doctor` reports the schema as out of date and their entries still match
 raw Markdown, including frontmatter.

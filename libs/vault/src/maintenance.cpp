@@ -1,6 +1,7 @@
 #include "kc/vault/maintenance.hpp"
 
 #include "kc/domain/json.hpp"
+#include "kc/domain/markdown.hpp"
 #include "kc/domain/path.hpp"
 #include "kc/domain/text.hpp"
 #include "kc/import/integrity.hpp"
@@ -9,6 +10,7 @@
 #include "kc/storage/database.hpp"
 #include "kc/updates/article_updates.hpp"
 #include "kc/vault/rendering.hpp"
+#include "kc/vault/search_entry.hpp"
 #include "kc/vault/source_copies.hpp"
 
 #include <nlohmann/json.hpp>
@@ -251,15 +253,6 @@ bool links_to(const std::string& content, const std::filesystem::path& copy) {
   return content.find("](" + source_link_target(copy)) != std::string::npos;
 }
 
-std::string joined_aliases(const std::vector<std::string>& aliases) {
-  std::string joined;
-  for (const auto& alias : aliases) {
-    if (!joined.empty()) joined.push_back('\n');
-    joined += alias;
-  }
-  return joined;
-}
-
 std::string text_path(const std::filesystem::path& path) { return domain::path_to_utf8(path); }
 
 /// Where an article's file is now, as a project-relative path.
@@ -413,13 +406,20 @@ VaultCheckReport VaultMaintenance::check() const {
       }
       const auto aliases = check_content(config_, article, *location.path, *content, report.issues);
 
-      Statement indexed(connection, "SELECT aliases, body FROM article_fts WHERE article_id = ?");
+      // Compare with the row reindex would write for the current file. When
+      // the frontmatter no longer parses (already reported above), reindex
+      // would skip the article, so only the body is compared.
+      Statement indexed(connection,
+                        "SELECT title, aliases, body FROM article_fts WHERE article_id = ?");
       indexed.bind_text(1, article.article_id.value);
       if (indexed.step() != SQLITE_ROW) {
         report.issues.push_back({"search_missing", IssueSeverity::warning, article.article_id,
                                  article.title, *location.path,
                                  "kc search cannot find this article", "run 'kc vault reindex'"});
-      } else if (indexed.text(1) != *content || (aliases && indexed.text(0) != joined_aliases(*aliases))) {
+      } else if (const SearchEntry stored{indexed.text(0), indexed.text(1), indexed.text(2)};
+                 aliases ? stored != make_search_entry(article.title, join_search_aliases(*aliases),
+                                                       *content)
+                         : stored.body != domain::searchable_text(*content)) {
         report.issues.push_back({"search_stale", IssueSeverity::warning, article.article_id,
                                  article.title, *location.path,
                                  "kc search still shows the article as kc last wrote it, not your edits",
@@ -560,16 +560,8 @@ ReindexResult VaultMaintenance::reindex() {
         static_cast<void>(move.step());
         result.moved.push_back({article.article_id, article.vault_path, *location.path});
       }
-      Statement clear(connection, "DELETE FROM article_fts WHERE article_id = ?");
-      clear.bind_text(1, article.article_id.value);
-      static_cast<void>(clear.step());
-      Statement insert(connection,
-                       "INSERT INTO article_fts(article_id, title, aliases, body) VALUES (?, ?, ?, ?)");
-      insert.bind_text(1, article.article_id.value);
-      insert.bind_text(2, article.title);
-      insert.bind_text(3, joined_aliases(aliases));
-      insert.bind_text(4, *content);
-      static_cast<void>(insert.step());
+      write_search_entry(database, article.article_id,
+                         make_search_entry(article.title, join_search_aliases(aliases), *content));
       ++result.reindexed;
     }
     database.execute("COMMIT;");

@@ -1,5 +1,6 @@
 #include "kc/vault/vault_writer.hpp"
 #include "kc/vault/rendering.hpp"
+#include "kc/vault/search_entry.hpp"
 #include "kc/vault/preview.hpp"
 #include "kc/vault/source_copies.hpp"
 #include "kc/import/integrity.hpp"
@@ -463,24 +464,6 @@ std::string read_file(const std::filesystem::path &path) {
   return content;
 }
 
-/// Replace an article's search entry. Apply and restore both index through
-/// here, and migration 012 converts older entries with the same
-/// domain::searchable_text, so every body follows one readable-text contract.
-void write_search_entry(storage::Database &database, const domain::ArticleId &article_id,
-                        const std::string &title, const std::string &aliases,
-                        const std::string &article_content) {
-  Statement remove(database.native_handle(), "DELETE FROM article_fts WHERE article_id = ?");
-  remove.bind_text(1, article_id.value);
-  static_cast<void>(remove.step());
-  Statement insert(database.native_handle(),
-                   "INSERT INTO article_fts(article_id, title, aliases, body) VALUES (?, ?, ?, ?)");
-  insert.bind_text(1, article_id.value);
-  insert.bind_text(2, title);
-  insert.bind_text(3, aliases);
-  insert.bind_text(4, domain::searchable_text(article_content));
-  static_cast<void>(insert.step());
-}
-
 void persist_success(storage::Database &database, const ProposalRecord &record,
                      const domain::ArticleId &article_id,
                      const std::filesystem::path &vault_path,
@@ -580,15 +563,9 @@ void persist_success(storage::Database &database, const ProposalRecord &record,
   // Indexing is intentionally last and is still inside the transaction. It
   // cannot become visible unless the article rename and every audit write have
   // already succeeded.
-  std::string aliases;
-  for (const auto &alias : effective_aliases) {
-    if (!aliases.empty()) {
-      aliases.push_back('\n');
-    }
-    aliases += alias;
-  }
-  write_search_entry(database, article_id, record.proposal.article.title, aliases,
-                     rendered_content);
+  write_search_entry(database, article_id,
+                     make_search_entry(record.proposal.article.title,
+                                       join_search_aliases(effective_aliases), rendered_content));
 }
 
 /// Approval and apply share the same identity checks. Canonicalize only the
@@ -1148,11 +1125,7 @@ ApplyResult VaultWriter::apply(const domain::ProposalId &proposal_id,
     persist_success(database, record, article_id, relative_vault_path,
                     apply_run_id, previous_sha256, new_sha256, backup_path,
                     rendered_content, effective_aliases, config_.vault.generated_section_id);
-    std::string aliases;
-    for (const auto& alias : effective_aliases) {
-      if (!aliases.empty()) aliases += '\n';
-      aliases += alias;
-    }
+    const auto aliases = join_search_aliases(effective_aliases);
     Statement snapshot(database.native_handle(),
         "INSERT INTO article_snapshots(apply_run_id,content,aliases,vault_config) VALUES (?,?,?,?)");
     snapshot.bind_text(1, apply_run_id.value);
@@ -1292,7 +1265,7 @@ domain::RunId VaultWriter::restore(const domain::RunId& run, const std::string& 
   Statement citations(database.native_handle(),
       "INSERT INTO article_citations SELECT DISTINCT ?,section_key,block_index,page_id FROM proposal_citations WHERE proposal_id=?");
   citations.bind_text(1,state.article_id.value); citations.bind_text(2,state.proposal_id.value); static_cast<void>(citations.step());
-  write_search_entry(database,state.article_id,state.title,state.aliases,state.after);
+  write_search_entry(database,state.article_id,make_search_entry(state.title,state.aliases,state.after));
   Statement marker(database.native_handle(),
       "INSERT INTO file_operations VALUES (?,'restore',?,?)");
   marker.bind_text(1,id.value); marker.bind_text(2,state.article_id.value); marker.bind_text(3,utc_now()); static_cast<void>(marker.step());

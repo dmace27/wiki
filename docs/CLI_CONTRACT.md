@@ -154,8 +154,10 @@ code and the JSON shapes.
 errors and 5 with code `checks_failed` otherwise. Warnings such as
 `search_stale` and `article_moved` don't fail it.
 
-`vault reindex` replaces each article's search entry with its current file and
-frontmatter aliases in one transaction. An article whose file is missing but
+`vault reindex` replaces each article's search entry with its current
+readable body (the same conversion apply uses, without frontmatter) and
+frontmatter aliases in one transaction; `vault check` reports `search_stale`
+when the stored entry differs from that. An article whose file is missing but
 whose `article_id` appears in exactly one other Markdown file in the vault is
 recorded at that path, after apply's destination checks. JSON `result` holds
 `reindexed`, `moved` (`article_id`, `from`, `to`), and `skipped` (issues). It

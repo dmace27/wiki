@@ -14,6 +14,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
+#include <sqlite3.h>
 #include <yaml-cpp/yaml.h>
 #include <catch2/generators/catch_generators.hpp>
 #include "kc/domain/concept.hpp"
@@ -1640,6 +1641,74 @@ TEST_CASE("vault check reports user edits and reindex brings search up to date",
   CHECK(issue_codes(report) == std::vector<std::string>{"article_duplicate", "source_copy_missing"});
   CHECK(report.issues.back().path == readable_copy(fixture));
   CHECK(report.source_copies.files == 0U);
+}
+
+TEST_CASE("reindex stores the readable body apply uses and check then reports search as current",
+          "[vault-maintenance]") {
+  kc::test::TemporaryDirectory temporary;
+  const auto root = temporary.path() / "project";
+  const auto initialized = kc::storage::initialize_project(init_options(root));
+  kc::storage::Database database(initialized.state_path);
+  ProposalFixture fixture;
+  const auto created = apply_fixture(root, database, fixture);
+  kc::vault::VaultMaintenance maintenance(root);
+  REQUIRE(maintenance.check().issues.empty());
+
+  // In Obsidian: add an alias and a property to the frontmatter, add a note
+  // with Markdown syntax below the managed section, and move the file.
+  auto edited = read_file(root / created.vault_path);
+  const auto frontmatter_end = edited.find("\n---\n\n# ");
+  REQUIRE(frontmatter_end != std::string::npos);
+  edited.insert(frontmatter_end + 1, "  - \"Drunkard walk\"\nmood: quokkafrontmatter\n");
+  edited += "\nMy own **wombat** note with a [link](https://example.com/hidden) and 1\\. escapes.\n";
+  std::filesystem::create_directories(root / "vault/Probability");
+  const std::filesystem::path moved = "vault/Probability/Markov Chains.md";
+  write_file(root / moved, edited);
+  std::filesystem::remove(root / created.vault_path);
+
+  auto report = maintenance.check();
+  CHECK(issue_codes(report) == std::vector<std::string>{"article_moved", "search_stale"});
+  kc::search::SearchIndex index(root);
+  CHECK(index.search("wombat").empty());
+
+  const auto result = maintenance.reindex();
+  CHECK(result.reindexed == 1U);
+  CHECK(result.moved.size() == 1U);
+  CHECK(result.skipped.empty());
+
+  // The stored row is exactly what apply would write for this file.
+  const auto body = database.scalar_text("SELECT body FROM article_fts");
+  CHECK(body == kc::domain::searchable_text(edited));
+  CHECK(body.find("kc_schema") == std::string::npos);
+  CHECK(body.find("quokkafrontmatter") == std::string::npos);
+  CHECK(body.find("kc:managed") == std::string::npos);
+  CHECK(body.find("example.com") == std::string::npos);
+  CHECK(body.find("**") == std::string::npos);
+  CHECK(database.scalar_text("SELECT aliases FROM article_fts") == "Markov chain\nDrunkard walk");
+
+  const auto note = index.search("wombat");
+  REQUIRE(note.size() == 1U);
+  CHECK(note.front().vault_path == moved);
+  CHECK(index.search("quokkafrontmatter").empty());
+  CHECK(index.search("kc_schema").empty());
+  CHECK(index.search("Drunkard").size() == 1U);
+  CHECK(index.search("moves between states").size() == 1U);
+  CHECK(maintenance.check().issues.empty());
+
+  // Check compares against the converted body, so a row holding the raw file
+  // (what older releases stored) is stale even though the text is "current".
+  {
+    const auto connection = database.native_handle();
+    sqlite3_stmt* raw = nullptr;
+    REQUIRE(sqlite3_prepare_v2(connection, "UPDATE article_fts SET body = ?", -1, &raw, nullptr) ==
+            SQLITE_OK);
+    sqlite3_bind_text(raw, 1, edited.c_str(), static_cast<int>(edited.size()), SQLITE_TRANSIENT);
+    CHECK(sqlite3_step(raw) == SQLITE_DONE);
+    sqlite3_finalize(raw);
+  }
+  CHECK(issue_codes(maintenance.check()) == std::vector<std::string>{"search_stale"});
+  static_cast<void>(maintenance.reindex());
+  CHECK(maintenance.check().issues.empty());
 }
 
 TEST_CASE("reindex records an article the user moved inside the vault", "[vault-maintenance]") {

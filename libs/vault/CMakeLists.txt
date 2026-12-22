@@ -5,6 +5,7 @@ add_library(kc_vault STATIC
   src/rendering.cpp
   src/source_copies.cpp
   src/maintenance.cpp
+  src/search_entry.cpp
 )
 
 add_library(kc::vault ALIAS kc_vault)
