@@ -201,6 +201,41 @@ exit code.
   article's preview. That later apply then fails with `validation_failed`, the
   batch stops safely, and you preview and approve again.
 
+## Possible later work
+
+None of these is needed for the guarantees above. They would make bulk work
+smoother:
+
+- **Cross-file batch apply.** A failed batch can leave some articles applied
+  and others still approved. A batch journal could make the whole batch apply
+  or roll back as one unit. Today, rerunning `apply --all-approved` after
+  fixing the problem continues the batch.
+- **Order-independent rendering in batches.** If articles start linking to
+  existing titles (feat/article-links), apply could rebuild later previews
+  against the articles applied just before them. It could also apply in an
+  order that keeps the approved tokens valid, instead of stopping with
+  `validation_failed`.
+- **Skip updates that add nothing.** `compile --all-from` proposes an update
+  for every concept that already has an article. It could skip a concept when
+  every discovered page is already cited by its article, or offer a
+  `--new-only` mode.
+- **Synonym merging.** Discovery merges titles only by identity, or when the
+  model reuses a known title. It could suggest probable synonyms, such as
+  "Bayes' Law" and "Bayes' Theorem", for the user to confirm. It would never
+  merge them automatically.
+- **Discovery quality.** The real run listed some concepts that were too broad
+  ("Event") or too narrow ("Committee"). Prompt tuning, a minimum-evidence
+  rule, or ranking by page coverage could reduce how much curation the list
+  needs.
+- **Rendering of generated articles.** This is outside bulk concepts but shows
+  in every batch: Markdown is over-escaped, stray evidence markers such as
+  `\[4\]` remain, and related concepts are empty. These are STATUS items P0 2
+  and 3.
+- **Live check of the review file.** The review file now shows the complete
+  article text only for updates, because a new article's diff already holds it.
+  That change came after the real-model run, so it has only been checked by
+  the automated tests.
+
 ## Verification
 
 `tests/integration/bulk_concepts_tests.cpp` and
