@@ -204,7 +204,11 @@ uses the configured local OCR provider when native text is unusable. Tesseract
 is the default. On macOS 13 or later, select `apple-vision` in
 `providers.ocr.default` to try on-device handwriting OCR. Use `--ocr-page N`
 for selected handwritten pages with unreliable embedded text, or `--ocr-all`
-for a whole PDF. Use `--force` to run extraction again on an existing source.
+for a whole PDF. Use `--force` to run extraction again on an existing source;
+it also resets reviewed pages. To recheck only failed pages, such as a cover
+that failed before blank pages had their own status, use `--retry-failed`.
+`kc import` warns when a PDF looks like it came from a handwriting app such as
+Goodnotes and suggests `--handwritten`; it never changes the setting itself.
 See the [extraction guide](libs/extraction/README.md).
 
 Review extraction evidence before compilation. The terminal surface keeps the

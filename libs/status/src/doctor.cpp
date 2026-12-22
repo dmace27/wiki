@@ -280,39 +280,100 @@ void check_ocr(Report& report, const domain::OcrConfig& ocr,
   }
 }
 
-/// Ask Ollama whether the configured model is pulled. `/api/show` answers
-/// quickly without loading the model into memory.
-void check_model(Report& report, const domain::LlmConfig& llm, models::HttpClient& http) {
-  if (llm.default_provider != "ollama") {
-    report.fail("model", CheckCategory::external,
-                "unsupported language model provider: " + llm.default_provider,
-                "set providers.llm.default to \"ollama\" in kc.json");
-    return;
-  }
-  auto base_url = llm.ollama.base_url;
-  while (base_url.ends_with('/')) base_url.pop_back();
-  const auto& model = llm.ollama.model;
+/// What Ollama said about one model.
+enum class ModelProbe { installed, missing, http_error, unreachable };
+
+struct ModelProbeResult {
+  ModelProbe outcome{ModelProbe::unreachable};
+  /// HTTP status for `http_error`, or the transport error for `unreachable`.
+  std::string detail;
+};
+
+/// Ask Ollama whether a model is pulled. `/api/show` answers quickly without
+/// loading the model into memory, and a short timeout makes a stopped server
+/// fail the check instead of hanging it.
+ModelProbeResult probe_model(models::HttpClient& http, const std::string& base_url,
+                             const std::string& model) {
   try {
-    // A short timeout: a stopped server should fail the check, not hang it.
     const auto response = http.post_json({.url = base_url + "/api/show",
                                           .json_body = nlohmann::json{{"model", model}}.dump(),
                                           .timeout_seconds = 5});
     if (response.status_code >= 200 && response.status_code < 300) {
+      return {ModelProbe::installed, {}};
+    }
+    if (response.status_code == 404) return {ModelProbe::missing, {}};
+    return {ModelProbe::http_error, std::to_string(response.status_code)};
+  } catch (const models::HttpError& error) {
+    return {ModelProbe::unreachable, error.what()};
+  }
+}
+
+/// Check the compile model, then the vision model that suggests page
+/// transcriptions. Only compile needs the first, so a missing compile model
+/// fails; suggestions are optional, so a missing vision model only warns.
+void check_models(Report& report, const domain::LlmConfig& llm, models::HttpClient& http) {
+  if (llm.default_provider != "ollama") {
+    report.fail("model", CheckCategory::external,
+                "unsupported language model provider: " + llm.default_provider,
+                "set providers.llm.default to \"ollama\" in kc.json");
+    report.skip("vision_model", CheckCategory::external,
+                "suggestions need the ollama provider");
+    return;
+  }
+  auto base_url = llm.ollama.base_url;
+  while (base_url.ends_with('/')) base_url.pop_back();
+
+  const auto& model = llm.ollama.model;
+  const auto compile = probe_model(http, base_url, model);
+  switch (compile.outcome) {
+    case ModelProbe::installed:
       report.ok("model", CheckCategory::external, "Ollama at " + base_url + " has " + model);
-    } else if (response.status_code == 404) {
+      break;
+    case ModelProbe::missing:
       report.fail("model", CheckCategory::external,
                   "Ollama at " + base_url + " does not have " + model,
                   "run 'ollama pull " + model + "', or change providers.llm.ollama.model");
-    } else {
+      break;
+    case ModelProbe::http_error:
       report.fail("model", CheckCategory::external,
-                  "Ollama at " + base_url + " returned HTTP " +
-                      std::to_string(response.status_code),
+                  "Ollama at " + base_url + " returned HTTP " + compile.detail,
                   "check the Ollama server log");
-    }
-  } catch (const models::HttpError& error) {
-    report.fail("model", CheckCategory::external,
-                "could not reach Ollama at " + base_url + ": " + error.what(),
-                "start Ollama (for example 'ollama serve'), or fix providers.llm.ollama.base_url");
+      break;
+    case ModelProbe::unreachable:
+      report.fail("model", CheckCategory::external,
+                  "could not reach Ollama at " + base_url + ": " + compile.detail,
+                  "start Ollama (for example 'ollama serve'), or fix providers.llm.ollama.base_url");
+      // Asking again would only wait for the same timeout.
+      report.skip("vision_model", CheckCategory::external,
+                  "Ollama at " + base_url + " could not be reached");
+      return;
+  }
+
+  const auto& vision_model = llm.ollama.vision_model;
+  const auto vision = vision_model == model ? compile : probe_model(http, base_url, vision_model);
+  switch (vision.outcome) {
+    case ModelProbe::installed:
+      report.ok("vision_model", CheckCategory::external,
+                "Ollama at " + base_url + " has " + vision_model + " for page suggestions");
+      break;
+    case ModelProbe::missing:
+      report.warn("vision_model", CheckCategory::external,
+                  "Ollama at " + base_url + " does not have " + vision_model +
+                      ", so 'kc review extraction --suggest-dir' cannot run",
+                  "run 'ollama pull " + vision_model +
+                      "', or change providers.llm.ollama.vision_model");
+      break;
+    case ModelProbe::http_error:
+      report.warn("vision_model", CheckCategory::external,
+                  "Ollama at " + base_url + " returned HTTP " + vision.detail + " for " +
+                      vision_model,
+                  "check the Ollama server log");
+      break;
+    case ModelProbe::unreachable:
+      report.warn("vision_model", CheckCategory::external,
+                  "could not reach Ollama at " + base_url + ": " + vision.detail,
+                  "start Ollama (for example 'ollama serve'), or fix providers.llm.ollama.base_url");
+      break;
   }
 }
 
@@ -379,7 +440,7 @@ DoctorReport run_doctor(const DoctorOptions& options) {
   const auto providers = project ? project->config.providers : domain::ProviderConfig{};
   check_poppler(report, *commands);
   check_ocr(report, providers.ocr, *commands, facts);
-  check_model(report, providers.llm, *http);
+  check_models(report, providers.llm, *http);
   if (project) {
     check_recovery(report, facts);
   } else {

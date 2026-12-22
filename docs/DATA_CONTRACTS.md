@@ -34,7 +34,8 @@
       "ollama": {
         "base_url": "http://127.0.0.1:11434",
         "model": "gemma3:12b",
-        "timeout_seconds": 300
+        "timeout_seconds": 300,
+        "vision_model": "qwen3.8:27b"
       }
     },
     "ocr": {
@@ -44,6 +45,12 @@
   }
 }
 ```
+
+`model` is the text model `kc compile` uses. `vision_model` is the vision
+model that suggests page transcriptions (`kc review extraction --suggest-dir`).
+It is optional: a `kc.json` written before the key existed keeps working and
+uses `qwen3.8:27b`. `kc init` writes it in new projects. `kc doctor` checks
+that both models are pulled.
 
 `api_key_env` is not part of the current configuration schema. Unknown keys
 are rejected; provider extensions require an explicit contract change.

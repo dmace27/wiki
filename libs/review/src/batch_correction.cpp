@@ -130,6 +130,33 @@ Manifest read_manifest(const std::filesystem::path& directory, const ExtractionR
   }
 }
 
+/// Where the latest export folder of a source is recorded. It lives in the
+/// cache because it is only a convenience: losing it loses nothing but a hint.
+std::filesystem::path export_record_path(const std::filesystem::path& project_root,
+                                         const domain::ProjectConfig& config,
+                                         const domain::SourceId& source_id) {
+  return project_root / config.paths.cache / "review-exports" / (source_id.value + ".json");
+}
+
+/// Record a finished export folder. A failure here must not fail the export,
+/// whose files are already complete, so it is ignored.
+void record_export_folder(const std::filesystem::path& record,
+                          const BatchExportResult& result) noexcept {
+  try {
+    std::error_code error;
+    std::filesystem::create_directories(record.parent_path(), error);
+    if (error) return;
+    const auto temporary = std::filesystem::path(record).concat(".tmp");
+    write_file(temporary, nlohmann::json{{"schema_version", 1},
+                                         {"source_version_id", result.source_version_id.value},
+                                         {"directory", domain::path_to_utf8(result.directory)}}
+                              .dump(2) + "\n");
+    std::filesystem::rename(temporary, record, error);
+  } catch (...) {
+    // Only `kc status` hints depend on this record.
+  }
+}
+
 /// Remove a partial export. Only used on a directory this call found empty.
 void discard_export(const std::filesystem::path& directory) noexcept {
   std::error_code ignored;
@@ -137,6 +164,46 @@ void discard_export(const std::filesystem::path& directory) noexcept {
 }
 
 }  // namespace
+
+std::optional<ExportFolder> find_export_folder(const std::filesystem::path& project_root,
+                                               const domain::ProjectConfig& config,
+                                               const domain::SourceId& source_id) {
+  try {
+    const auto record_path = export_record_path(project_root, config, source_id);
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(record_path, error)) return std::nullopt;
+    const auto record = nlohmann::json::parse(read_file(record_path));
+    ExportFolder folder{
+        .directory = domain::path_from_utf8(record.at("directory").get<std::string>()),
+        .source_version_id = {record.at("source_version_id").get<std::string>()},
+        .pages = {}};
+    if (!std::filesystem::is_regular_file(folder.directory / manifest_name, error)) {
+      return std::nullopt;
+    }
+    const auto manifest = nlohmann::json::parse(read_file(folder.directory / manifest_name));
+    // Trust the manifest over the record: the folder is what a submit reads.
+    if (manifest.at("schema_version").get<int>() != 1 ||
+        manifest.at("source_id").get<std::string>() != source_id.value ||
+        manifest.at("source_version_id").get<std::string>() != folder.source_version_id.value) {
+      return std::nullopt;
+    }
+    for (const auto& page : manifest.at("pages")) {
+      const auto page_number = page.at("page_number").get<std::uint32_t>();
+      folder.pages.push_back(
+          {.page_number = page_number,
+           .page_id = {page.at("page_id").get<std::string>()},
+           .has_suggestion =
+               page.contains("suggestion") &&
+               std::filesystem::is_regular_file(
+                   folder.directory / page_file_name(page_number, suggestion_extension), error)});
+    }
+    return folder;
+  } catch (const nlohmann::json::exception&) {
+    return std::nullopt;
+  } catch (const ReviewError&) {
+    return std::nullopt;
+  }
+}
 
 std::string_view to_string(const BatchPageOutcome value) {
   switch (value) {
@@ -223,6 +290,7 @@ BatchExportResult ReviewService::export_pending_pages(
     discard_export(result.directory);
     throw;
   }
+  record_export_folder(export_record_path(project_root_, config_, result.source_id), result);
   return result;
 }
 

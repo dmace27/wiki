@@ -40,6 +40,8 @@ struct ExtractionResult {
   std::size_t failed_pages{0};
   /// First failed page's safe diagnostic for a fresh extraction.
   std::string ocr_error;
+  /// Pages rechecked by `retry_failed_pages`; zero for other extractions.
+  std::size_t retried_pages{0};
 };
 
 /// Select an entire PDF or specific physical pages for mandatory review.
@@ -81,6 +83,16 @@ class Extractor {
       const domain::SourceId& source_id, bool force = false,
       const ExtractionReviewOverride& review_override = {},
       const ExtractionOcrOverride& ocr_override = {});
+
+  /// Recheck only the pages of the newest version whose status is `failed`,
+  /// using their existing images and the same decision as `extract`: a page OCR
+  /// can now read becomes pending review, and one where OCR finds nothing
+  /// becomes `blank` if its image is. Every other page, reviewed
+  /// or not, keeps its text, status, and identity. This repairs pages that
+  /// failed before blank pages had their own status, without `force`, which
+  /// would discard reviews. Returns all current pages; with no failed page,
+  /// nothing runs and `reused` is true.
+  [[nodiscard]] ExtractionResult retry_failed_pages(const domain::SourceId& source_id);
 
  private:
   std::filesystem::path project_root_;

@@ -2,10 +2,14 @@
 
 #include "project_state.hpp"
 
+#include "kc/domain/path.hpp"
+#include "kc/review/review_service.hpp"
 #include "kc/storage/database.hpp"
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
+#include <set>
 #include <string>
 #include <string_view>
 
@@ -42,26 +46,51 @@ domain::ProposalStatus parse_proposal_status(const std::string_view value) {
                     "unknown proposal status in state: " + std::string(value));
 }
 
+/// Find the last exported review folder and count the pages in it that still
+/// need review. `unreviewed` holds the IDs of every current page an export
+/// would include, so pages submitted or re-extracted since do not count.
+std::optional<ReviewFolder> inspect_review_folder(const detail::LoadedProject& project,
+                                                  const SourceSummary& source,
+                                                  const std::set<std::string>& unreviewed) {
+  if (unreviewed.empty()) return std::nullopt;
+  const auto folder = review::find_export_folder(project.root, project.config, source.source_id);
+  if (!folder || folder->source_version_id != source.latest_version_id) return std::nullopt;
+  ReviewFolder result{.directory = folder->directory};
+  for (const auto& page : folder->pages) {
+    if (!unreviewed.contains(page.page_id.value)) continue;
+    ++result.pending_pages;
+    if (!page.has_suggestion) ++result.pages_without_suggestion;
+  }
+  if (result.pending_pages == 0U) return std::nullopt;
+  return result;
+}
+
 /// Count the current pages of one version. Review uses the same rule as
 /// compile, so "ready" here means exactly "compile may cite this page".
-void count_pages(sqlite3* connection, SourceSummary& source) {
+void count_pages(sqlite3* connection, const detail::LoadedProject& project,
+                 SourceSummary& source) {
   Statement pages(connection,
-                  "SELECT text_status, require_review FROM source_pages "
+                  "SELECT text_status, require_review, page_id FROM source_pages "
                   "WHERE source_version_id = ?1 AND is_current = 1");
   pages.bind_text(1, source.latest_version_id.value);
+  // Pages a batch export includes: failed ones and those waiting for review.
+  std::set<std::string> unreviewed;
   while (pages.next()) {
     ++source.page_count;
     const auto text_status = parse_text_status(pages.text(0));
     if (text_status == domain::TextStatus::failed) {
       ++source.failed_pages;
+      unreviewed.insert(pages.text(2));
     } else if (text_status == domain::TextStatus::blank) {
       ++source.blank_pages;
     } else if (domain::needs_extraction_review(text_status, pages.integer(1) != 0)) {
       ++source.pending_review_pages;
+      unreviewed.insert(pages.text(2));
     } else {
       ++source.ready_pages;
     }
   }
+  source.review_folder = inspect_review_folder(project, source, unreviewed);
 
   Statement run(connection,
                 "SELECT status FROM extraction_runs WHERE source_version_id = ?1 "
@@ -72,7 +101,8 @@ void count_pages(sqlite3* connection, SourceSummary& source) {
   }
 }
 
-std::vector<SourceSummary> read_sources(sqlite3* connection) {
+std::vector<SourceSummary> read_sources(sqlite3* connection,
+                                        const detail::LoadedProject& project) {
   // Only the latest version (highest rowid, the selector import, extract and
   // compile all use) counts; earlier versions are retained history.
   Statement statement(
@@ -97,7 +127,7 @@ std::vector<SourceSummary> read_sources(sqlite3* connection) {
     sources.push_back(std::move(source));
   }
   for (auto& source : sources) {
-    count_pages(connection, source);
+    count_pages(connection, project, source);
   }
   return sources;
 }
@@ -160,7 +190,47 @@ std::vector<ArticleSummary> read_articles(sqlite3* connection) {
   return articles;
 }
 
+/// Quote an argument for a POSIX shell (PowerShell on Windows), the same way
+/// the CLI quotes the other commands it prints.
+std::string shell_argument(const std::string_view value) {
+  std::string result{"'"};
+  for (const auto character : value) {
+    if (character == '\'') {
+#if defined(_WIN32)
+      result += "''";
+#else
+      result += "'\\''";
+#endif
+    } else {
+      result.push_back(character);
+    }
+  }
+  return result + "'";
+}
+
 }  // namespace
+
+std::optional<std::string> next_command(const SourceSummary& source) {
+  const auto& id = source.source_id.value;
+  if (!source.extraction_status || source.page_count == 0U) {
+    return "kc extract " + id;
+  }
+  if (const auto& folder = source.review_folder) {
+    // Exporting again would be refused: the folder may hold unsubmitted edits.
+    const auto directory = shell_argument(domain::path_to_utf8(folder->directory));
+    if (source.handwritten && folder->pages_without_suggestion != 0U) {
+      return "kc review extraction " + id + " --suggest-dir " + directory;
+    }
+    return "kc review extraction " + id + " --submit-dir " + directory;
+  }
+  if (source.pending_review_pages + source.failed_pages != 0U) {
+    return "kc review extraction " + id + " --export-dir DIR";
+  }
+  if (source.ready_pages != 0U) {
+    return "kc compile --concept \"TOPIC\" --source " + id;
+  }
+  return std::nullopt;
+}
 
 ProjectStatus read_project_status(const std::filesystem::path& project_root) {
   const auto project = detail::load_project(project_root);
@@ -172,7 +242,7 @@ ProjectStatus read_project_status(const std::filesystem::path& project_root) {
     database.execute("BEGIN");
     ProjectStatus status{.project_root = project.root,
                          .vault_path = project.config.paths.vault,
-                         .sources = read_sources(connection),
+                         .sources = read_sources(connection, project),
                          .proposals = read_proposal_counts(connection),
                          .open_proposals = read_open_proposals(connection),
                          .articles = read_articles(connection),

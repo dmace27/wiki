@@ -309,6 +309,20 @@ TEST_CASE("unreviewed OCR cannot reach the model") {
     FAIL("expected unreviewed OCR to produce no eligible evidence");
   } catch (const kc::compiler::CompilerError& error) {
     CHECK(error.kind() == kc::compiler::CompilerErrorKind::no_evidence);
+    // --source was given, so the message names the real cause and the fix.
+    const std::string message = error.what();
+    CHECK(message.find("1 matching page(s) are waiting for review") != std::string::npos);
+    CHECK(message.find("kc review extraction " + imported.source.source_id.value +
+                       " --export-dir DIR") != std::string::npos);
+    CHECK(message.find("pass --source") == std::string::npos);
+  }
+  // Without --source, a page counts as waiting only if its text matches.
+  try {
+    static_cast<void>(compiler.compile({.concept_title = "Bayes Rule"}));
+    FAIL("expected no evidence");
+  } catch (const kc::compiler::CompilerError& error) {
+    CHECK(std::string(error.what()).find("waiting for review") == std::string::npos);
+    CHECK(std::string(error.what()).find("pass --source") != std::string::npos);
   }
   CHECK(state->prompts.empty());
   CHECK(database.scalar_integer("SELECT COUNT(*) FROM model_runs") == 0);
