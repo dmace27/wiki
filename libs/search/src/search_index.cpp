@@ -167,6 +167,19 @@ std::string literal_fts_query(const std::string_view query) {
   return expression;
 }
 
+/// The first `limit` code points of an indexed body, for exact-title results
+/// that have no FTS snippet.
+std::string opening_excerpt(const std::string& body, const std::size_t limit = 160U) {
+  std::size_t end = 0;
+  for (std::size_t count = 0; end < body.size() && count < limit; ++count) {
+    ++end;
+    while (end < body.size() && (static_cast<unsigned char>(body[end]) & 0xC0U) == 0x80U) {
+      ++end;
+    }
+  }
+  return body.substr(0, end);
+}
+
 }  // namespace
 
 SearchIndex::SearchIndex(std::filesystem::path project_root)
@@ -241,7 +254,7 @@ std::vector<SearchResult> SearchIndex::search(
       return results;  // Multi-line free-text queries still use literal FTS.
     }
     Statement identities(database.native_handle(),
-        "SELECT a.article_id, a.title, a.vault_path, substr(f.body, 1, 160) "
+        "SELECT a.article_id, a.title, a.vault_path, f.body "
         "FROM articles a LEFT JOIN article_fts f ON f.article_id = a.article_id "
         "ORDER BY a.article_id");
     std::optional<SearchResult> exact;
@@ -256,7 +269,7 @@ std::vector<SearchResult> SearchIndex::search(
       exact = SearchResult{.article_id = {identities.text(0)},
                            .title = identities.text(1),
                            .vault_path = domain::path_from_utf8(identities.text(2)),
-                           .excerpt = identities.text(3),
+                           .excerpt = opening_excerpt(identities.text(3)),
                            .relevance = 0.0};
       if (!is_safe_relative(exact->vault_path)) {
         throw SearchError(SearchErrorKind::state_error,

@@ -103,7 +103,8 @@ structural validation, and shared semantic checks.
 
 The compiler owns only the content between `kc:managed` markers. The writer
 builds source footnotes itself from validated citation records. Text fields
-are rendered literally, with multiline prose folded into one cited block. See
+are rendered as literal text with the fewest escapes, plus validated inline
+`$...$` math and emphasis, with multiline prose folded into one cited block. See
 [Markdown metadata and rendering](MARKDOWN_METADATA.md) for the content policy,
 YAML string serialization, alias ownership, and final article checks.
 

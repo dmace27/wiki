@@ -110,7 +110,7 @@ nlohmann::json proposal_for() {
              {"blocks",
               nlohmann::json::array(
                   {{{"kind", "paragraph"},
-                    {"text", "Markov chains move between states."},
+                    {"text", "Markov chains move between states, and *the* chance $P(X_{n+1} = j \\mid X_n = i)$ is fixed."},
                     {"citations", nlohmann::json::array({1})}}})}}})},
       {"related_concepts",
        nlohmann::json::array(
@@ -183,7 +183,16 @@ TEST_CASE("import through apply produces a searchable source-linked article") {
   const std::string markdown{std::istreambuf_iterator<char>(article),
                              std::istreambuf_iterator<char>()};
   CHECK(markdown.find("#page=1") != std::string::npos);
-  CHECK(markdown.find("Probability Notes\\.pdf, p. 1") != std::string::npos);
+  CHECK(markdown.find("Probability Notes.pdf, p. 1") != std::string::npos);
+  // Prose stays readable and the model's LaTeX is written for Obsidian.
+  CHECK(markdown.find("Markov chains move between states, and *the* chance "
+                      "$P(X_{n+1} = j \\mid X_n = i)$ is fixed.") != std::string::npos);
+  const auto body_results = search.search("fixed");
+  REQUIRE(body_results.size() == 1U);
+  CHECK(body_results.front().excerpt.find("kc_schema") == std::string::npos);
+  CHECK(body_results.front().excerpt.find("kc:managed") == std::string::npos);
+  CHECK(body_results.front().excerpt.find("states, and the chance") != std::string::npos);
+  CHECK(body_results.front().excerpt.find("[fixed]") != std::string::npos);
   CHECK(database.scalar_integer(
             "SELECT COUNT(*) FROM proposals WHERE status = 'applied'") == 1);
   CHECK(database.scalar_integer("SELECT COUNT(*) FROM apply_runs") == 1);

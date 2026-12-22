@@ -312,7 +312,9 @@ under `.knowledge-compiler/backups/`.
 New articles use quoted YAML strings, an actual empty alias list when needed,
 and no inferred tags. Aliases become user-owned after creation; updates preserve
 frontmatter and index the aliases actually stored there. Generated text renders
-literally, with the writer supplying related links and source footnotes. See
+as readable literal text, escaping only characters that would start Markdown
+syntax, and inline `$...$` math renders in Obsidian. The writer supplies
+related links and source footnotes. See
 [Markdown metadata and rendering](docs/MARKDOWN_METADATA.md) for supported text,
 legacy metadata, and validation rules.
 
@@ -336,7 +338,7 @@ kc recover
 See [durable apply and reviewed restoration](docs/APPLY_RECOVERY.md) for conflict
 recovery, retained artifacts, durability guarantees, and legacy snapshot limits.
 
-Search applied articles locally by title, alias, and generated Markdown body:
+Search applied articles locally by title, alias, and readable article body:
 
 ```bash
 kc search "markov chains"
