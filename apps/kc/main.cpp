@@ -713,7 +713,11 @@ nlohmann::json batch_suggest_json(const kc::domain::SourceId& source_id, const s
       item["text_path"] = kc::domain::path_to_utf8(*page.text_path);
       item["flags"] = nlohmann::json::array();
       for (const auto& flag : page.flags) {
-        item["flags"].push_back({{"line", flag.line}, {"unmatched", flag.unmatched}});
+        item["flags"].push_back({{"line", flag.line},
+                                 {"unmatched", flag.unmatched},
+                                 {"swapped", flag.swapped},
+                                 {"words", flag.words},
+                                 {"missing", flag.missing}});
       }
     }
     if (page.error) item["error"] = *page.error;

@@ -33,7 +33,10 @@ hash that `correct_page_text` checks for each page. It also saves a vision
 model's suggested transcriptions beside the drafts. A suggestion is recorded in
 the manifest only, and reaches the database when the reviewer accepts its page.
 
-`suggestion_check.cpp` compares a suggestion with the OCR draft, flags lines
-whose digits or comparison signs the draft lacks, recognizes suggestions that
-are only `[illegible]`, and renders `review.html`. It
+`suggestion_check.cpp` compares a suggestion with the OCR draft. It flags lines
+whose digits or comparison signs the draft lacks, symbols OCR read in the other
+order, words OCR read nothing like, and OCR lines the suggestion lacks. A
+weighted edit distance that knows usual OCR confusions places each line on the
+OCR text. The file also recognizes suggestions that are only `[illegible]` and
+renders `review.html`. It
 is pure: it reads and writes no files.

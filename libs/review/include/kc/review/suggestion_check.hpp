@@ -8,22 +8,32 @@
 
 namespace kc::review {
 
-/// One suggestion line whose numbers or comparison signs the OCR draft does not
-/// support. It is a reason to look at the page, not proof of an error.
+/// One suggestion line that disagrees with the OCR draft. It is a reason to
+/// look at the page, not proof of an error.
 struct SuggestionFlag {
   std::size_t line{1};                 ///< One-based line in the suggestion.
   std::vector<std::string> unmatched;  ///< Digits and signs missing from the draft.
+  std::vector<std::string> swapped;    ///< Pairs such as `A_2|A_1` OCR read in the other order.
+  std::vector<std::string> words;      ///< Words OCR read nothing like there.
+  std::vector<std::string> missing;    ///< OCR lines after this one that the suggestion lacks.
   std::vector<std::string> draft_lines;  ///< What OCR read there; may be empty.
 };
 
 /// Compare a model's suggestion with the independent OCR draft of the same page.
 ///
 /// The model writes fluent text even where it changes what the author wrote,
-/// while OCR garbles words but rarely invents a digit. A digit or comparison
-/// sign that only the suggestion has is therefore worth checking.
+/// while OCR garbles handwriting in predictable ways. A line is flagged when:
 ///
-/// Changed words, letters, and other symbols, omitted lines, and a wrong `1`
-/// (which OCR loses too often to be a signal) are not detected.
+/// - it has a digit or comparison sign the draft lacks there, since OCR rarely
+///   invents a number;
+/// - two symbols around a separator whose order matters, such as `|` or `-`,
+///   fit what OCR read better in the other order (`P(A_2|A_1)` for `P(A_1|A_2)`);
+/// - a prose word of four or more letters matches nothing OCR read there;
+/// - an OCR line of several words has almost none of them in the suggestion
+///   nearby, so the model may have left it out.
+///
+/// Small changes to words and symbols, garbled lines OCR misses entirely, and a
+/// wrong `1` (which OCR loses too often to be a signal) are not detected.
 [[nodiscard]] std::vector<SuggestionFlag> check_suggestion(std::string_view draft,
                                                            std::string_view suggestion);
 

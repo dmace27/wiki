@@ -47,6 +47,57 @@ TEST_CASE("only a different comparison sign is flagged", "[suggestion-check]") {
   CHECK(check_suggestion("P(X t) for x\n", "$P(X \\geq t)$ for x\n").empty());
 }
 
+TEST_CASE("symbols the model swapped are flagged", "[suggestion-check]") {
+  // Goodnotes page 16: the author wrote P(A_1|A_2), the model P(A_2|A_1), and
+  // OCR lost the 1 and misread the 2.
+  const std::string draft = "P(A.. An) = P(A) P(A(Ad) P(Aa(A., A) .. P(An (A, Ae, +, An.)\n";
+  const auto swapped = check_suggestion(
+      draft, "$P(A_1 \\dots A_n) = P(A_1) P(A_2|A_1) P(A_3|A_1, A_2) \\dots P(A_n|A_1, A_2, \\dots, A_{n-1})$\n");
+  REQUIRE(swapped.size() == 1U);
+  CHECK(swapped[0].swapped == std::vector<std::string>{"A_2|A_1"});
+  const auto written = check_suggestion(
+      draft, "$P(A_1 \\dots A_n) = P(A_1) P(A_1|A_2) P(A_3|A_1, A_2) \\dots P(A_n|A_1, A_2, \\dots, A_{n-1})$\n");
+  CHECK((written.empty() || written[0].swapped.empty()));
+  CHECK(check_suggestion("P(B|A)\n", "$P(A|B)$\n")[0].swapped == std::vector<std::string>{"A|B"});
+}
+
+TEST_CASE("orders that are written both ways or do not matter are not flagged", "[suggestion-check]") {
+  // OCR reads a stacked fraction's lines in another order than LaTeX writes them.
+  CHECK(check_suggestion("P(B/4) P(A)\nP(A|B) =\nP(B)\n", "$P(A|B) = \\frac{P(B|A) P(A)}{P(B)}$\n").empty());
+  // A comma, an intersection, or a sum means the same in either order.
+  CHECK(check_suggestion("P(B, A) = P(BnA)\n", "$P(A, B) = P(A \\cap B)$\n").empty());
+  CHECK(check_suggestion("Y = X + Z\n", "$Y = Z + X$\n").empty());
+}
+
+TEST_CASE("words OCR read nothing like are flagged", "[suggestion-check]") {
+  CHECK(check_suggestion("Toss two coma, then count heade\n", "Toss two coins, then count heads\n").empty());
+  // Vision reads some Latin handwriting as Cyrillic letters that look the same.
+  CHECK(check_suggestion("Heart\nМ:сk\n", "Heart\nNick\n").empty());
+  const auto flags = check_suggestion("Toss two coma, then count heade\n", "Roll two dice, then count heads\n");
+  REQUIRE(flags.size() == 1U);
+  CHECK(flags[0].words == std::vector<std::string>{"Roll", "dice"});
+  CHECK(flags[0].unmatched.empty());
+  // Words inside math are symbols, and short words are too easy to match.
+  CHECK(check_suggestion("P(X = k)\nand nt\n", "$P(\\text{win} = k)$\nand not\n").empty());
+}
+
+TEST_CASE("a line the model left out is flagged after the line before it", "[suggestion-check]") {
+  const std::string draft =
+      "Toss 2 coins and count the heads.\n"
+      "Every outcome happens with equal chance\n"
+      "The support is 0, 1, and 2.\n";
+  const auto flags = check_suggestion(draft, "Toss 2 coins and count the heads.\nThe support is 0, 1, and 2.\n");
+  REQUIRE(flags.size() == 1U);
+  CHECK(flags[0].line == 1U);
+  CHECK(flags[0].missing == std::vector<std::string>{"Every outcome happens with equal chance"});
+  // OCR garbles words, and a garbled line the model kept is not missing.
+  CHECK(check_suggestion("Toss 2 coins.\nEach tosa is indepndent of tho otbers\n",
+                         "Toss 2 coins.\nEach toss is independent of the others\n")
+            .empty());
+  // Garbled math has too few words to tell.
+  CHECK(check_suggestion("x = 2\n(ex) pe-к (9)\n", "$x = 2$\n").empty());
+}
+
 TEST_CASE("blank and unrelated text is handled", "[suggestion-check]") {
   CHECK(check_suggestion("", "").empty());
   CHECK(check_suggestion("draft 7\n", "").empty());
@@ -73,13 +124,18 @@ TEST_CASE("the review document escapes page text and marks flagged lines", "[sug
   const auto html = kc::review::render_suggestion_review(
       {{.page_number = 3,
         .image_file = "page-0003.png",
-        .suggestion = "<script>alert(1)</script>\na < 7\n",
-        .flags = {{.line = 2, .unmatched = {"7"}, .draft_lines = {"a <b> T"}}}},
+        .suggestion = "<script>alert(1)</script>\na < 7\nP(A|B) alert\n",
+        .flags = {{.line = 2, .unmatched = {"7"}, .draft_lines = {"a <b> T"}},
+                  {.line = 3, .swapped = {"A|B"}, .words = {"alert"}, .missing = {"left <out>"}}}},
        {.page_number = 4, .image_file = "page-0004.png", .suggestion = "x\n", .draft_is_blank = true}});
   CHECK(html.find("<script") == std::string::npos);
   CHECK(html.find("<li>&lt;script&gt;alert(1)&lt;/script&gt;</li>") != std::string::npos);
   CHECK(html.find("<li class=\"flag\">a &lt; 7") != std::string::npos);
   CHECK(html.find("a &lt;b&gt; T") != std::string::npos);
+  CHECK(html.find("Not in OCR: 7") != std::string::npos);
   CHECK(html.find("src=\"page-0003.png\"") != std::string::npos);
+  CHECK(html.find("OCR has the other order: A|B") != std::string::npos);
+  CHECK(html.find("OCR read nothing like: alert") != std::string::npos);
+  CHECK(html.find("Missing after this line? OCR read: left &lt;out&gt;") != std::string::npos);
   CHECK(html.find("OCR read nothing on this page") != std::string::npos);
 }
