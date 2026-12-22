@@ -74,8 +74,11 @@ at least one cited block of visible prose. Whitespace-only ASCII or Unicode
 text, empty block arrays, and uncited content are invalid. Aliases and headings
 remain visible single-line text under the
 [Markdown metadata policy](MARKDOWN_METADATA.md). Empty related-concept lists
-remain supported; relationship reasons may be empty, since the cited title can
-stand alone.
+remain supported and render no "Related concepts" heading; relationship reasons
+may be empty, since the cited title can stand alone. The compiler adds such
+reasonless entries itself for known articles named in a cited quote. A related
+title need not name an existing article; see
+[Links between articles](CONCEPT_IDENTITY.md#links-between-articles).
 
 Repeated section keys are intentional: a proposal may have multiple `example`
 sections or separate working explanations. Occurrences remain in proposal

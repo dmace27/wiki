@@ -1245,3 +1245,60 @@ TEST_CASE("an extraction mistake found after rejection can be corrected recompil
   CHECK(read_article(fixture.article_path) == review.preview.after);
   CHECK(fixture.reviewer.review_proposal(rejected.proposal_id).citation_evidence.front().extracted_text == original_page.text);
 }
+
+TEST_CASE("a second article links to the first by its exact title") {
+  kc::test::TemporaryDirectory temporary;
+  const auto project_root = temporary.path() / "project";
+  const auto initialized = kc::storage::initialize_project(init_options(project_root));
+  const auto imported = import_and_extract(
+      project_root, temporary.path() / "notes.md",
+      "Conditional probability P(A|B) divides by P(B).\n"
+      "Bayes' rule reverses a conditional probability.\n");
+  kc::storage::Database database(initialized.state_path);
+  auto state = std::make_shared<ModelState>();
+  kc::compiler::Compiler compiler(project_root, std::make_unique<StaticLanguageModel>(state));
+  kc::vault::VaultWriter writer(project_root);
+
+  // The first article has nothing to link to, so it has no related heading.
+  auto first = create_proposal("Conditional Probability", "conditional-probability");
+  first["related_concepts"] = nlohmann::json::array();
+  state->response = first.dump();
+  const auto created = compiler.compile({.concept_title = "Conditional Probability",
+                                         .source_ids = {imported.source.source_id}});
+  CHECK(state->prompts.back().find("Known articles:\n[]") != std::string::npos);
+  kc::test::approve_preview(writer, created.proposal_id);
+  const auto first_article = writer.apply(created.proposal_id);
+  CHECK(read_article(project_root / first_article.vault_path).find("Related concepts") ==
+        std::string::npos);
+
+  // The model misspells the title and links the target to itself. A pending
+  // proposal for a third concept is offered too.
+  auto pending = create_proposal("Markov Chains", "markov-chains");
+  state->response = pending.dump();
+  static_cast<void>(compiler.compile({.concept_title = "Markov Chains",
+                                      .source_ids = {imported.source.source_id}}));
+  auto second = create_proposal("Bayes' Rule", "bayes-rule");
+  second["sections"][0]["blocks"][0]["text"] =
+      "Bayes' rule reverses a conditional probability.";
+  second["related_concepts"] = nlohmann::json::array(
+      {{{"title", "conditional probability"}, {"reason", "It reverses one."},
+        {"citations", nlohmann::json::array({1})}},
+       {{"title", "Bayes Rule"}, {"reason", "Itself."}, {"citations", nlohmann::json::array({1})}}});
+  state->response = second.dump();
+  const auto linked = compiler.compile({.concept_title = "Bayes' Rule",
+                                        .source_ids = {imported.source.source_id}});
+  const auto& prompt = state->prompts.back();
+  CHECK(prompt.find(R"({"title":"Conditional Probability"})") != std::string::npos);
+  CHECK(prompt.find(R"({"title":"Markov Chains"})") != std::string::npos);
+  CHECK(prompt.find(R"({"title":"Bayes' Rule"})") == std::string::npos);
+
+  kc::review::ReviewService review(project_root);
+  const auto stored = review.review_proposal(linked.proposal_id).proposal;
+  REQUIRE(stored.related_concepts.size() == 1U);
+  CHECK(stored.related_concepts[0].title == "Conditional Probability");
+  kc::test::approve_preview(writer, linked.proposal_id);
+  const auto content = read_article(project_root / writer.apply(linked.proposal_id).vault_path);
+  CHECK(content.find("reverses a [[Conditional Probability|conditional probability]]\\.") !=
+        std::string::npos);
+  CHECK(content.find("- [[Conditional Probability]] — It reverses one\\.") != std::string::npos);
+}

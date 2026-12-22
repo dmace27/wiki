@@ -45,6 +45,9 @@ missing frontmatter is an error, not an invitation to regenerate user metadata.
 
 Proposal text is **plain UTF-8 text**. The writer provides headings, paragraph
 and bullet structure, related-page links, footnote references, and source links.
+Related-page links are the proposal's `related_concepts`: a `[[Title]]` list,
+plus a link at the first mention of each in a generated block (see
+[Links between articles](CONCEPT_IDENTITY.md#links-between-articles)).
 ASCII punctuation in model text and source display labels is backslash escaped
 as literal Markdown text. Model Markdown links, wiki links, footnotes, raw HTML,
 autolinks, images, embeds, emphasis, math delimiters, and code fences display as

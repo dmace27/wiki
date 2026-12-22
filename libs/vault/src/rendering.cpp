@@ -1,4 +1,5 @@
 #include "kc/vault/rendering.hpp"
+#include "kc/domain/concept.hpp"
 #include "kc/domain/markdown.hpp"
 #include "kc/domain/path.hpp"
 #include "kc/domain/text.hpp"
@@ -151,10 +152,107 @@ std::vector<std::string> article_aliases(const std::string& content,
   }
 }
 
+/// Escape one piece of a block whose neighbours are wiki links. Wrapping the
+/// piece in letters makes markdown_literal keep the spaces at its edges, so the
+/// pieces join to exactly what markdown_literal would produce for the whole
+/// text, plus the links.
+std::string literal_piece(const std::string_view piece, const bool after_link,
+                          const bool before_link) {
+  auto escaped = domain::markdown_literal((after_link ? "x" : "") + std::string(piece) +
+                                          (before_link ? "x" : ""));
+  if (before_link) escaped.pop_back();
+  if (after_link) escaped.erase(0, 1);
+  return escaped;
+}
+
+/// Turns the first mention of each related concept in generated prose into a
+/// wiki link. Links come only from the proposal's own related concepts, so the
+/// rendering stays a pure function of approved content: applying another
+/// article never changes this article's preview.
+class InlineLinker {
+ public:
+  explicit InlineLinker(const domain::ArticleProposal &proposal) {
+    const auto self = domain::concept_identity_key(proposal.article.title);
+    std::unordered_set<std::string> seen{self};
+    for (const auto &related : proposal.related_concepts) {
+      if (seen.insert(domain::concept_identity_key(related.title)).second) {
+        titles_.push_back(related.title);
+      }
+    }
+    // Longer titles first, so "Conditional Probability" wins over "Probability".
+    std::ranges::stable_sort(titles_, [](const auto &left, const auto &right) {
+      return left.size() > right.size();
+    });
+  }
+
+  std::string render(const std::string &text) {
+    struct Link {
+      domain::TextSpan span;
+      std::string target;
+    };
+    std::vector<Link> links;
+    for (const auto &title : titles_) {
+      if (linked_.contains(title)) continue;
+      // Take the first mention that a longer title has not already claimed.
+      for (std::size_t from = 0; from < text.size();) {
+        auto span = domain::find_lexical_phrase(std::string_view(text).substr(from), title);
+        if (!span) break;
+        span->begin += from;
+        span->end += from;
+        from = span->end;
+        const bool overlaps = std::ranges::any_of(links, [&](const Link &link) {
+          return span->begin < link.span.end && link.span.begin < span->end;
+        });
+        const auto shown = std::string_view(text).substr(span->begin, span->end - span->begin);
+        // The shown text becomes the link's display text. Skip mentions that
+        // would need escaping there; the related list still links them.
+        if (overlaps || shown.find_first_of("[]|#^\\\n\r\t") != std::string_view::npos) {
+          continue;
+        }
+        links.push_back({*span, shown == title ? title : title + "|" + std::string(shown)});
+        linked_.insert(title);
+        break;
+      }
+    }
+    if (links.empty()) return domain::markdown_literal(text);
+
+    std::ranges::sort(links, {}, [](const Link &link) { return link.span.begin; });
+    std::string output;
+    std::size_t copied = 0;
+    for (std::size_t index = 0; index < links.size(); ++index) {
+      const auto piece = std::string_view(text).substr(copied, links[index].span.begin - copied);
+      output += literal_piece(piece, index != 0, true);
+      output += "[[" + links[index].target + "]]";
+      copied = links[index].span.end;
+    }
+    output += literal_piece(std::string_view(text).substr(copied), true, false);
+    return output;
+  }
+
+ private:
+  std::vector<std::string> titles_;
+  std::unordered_set<std::string> linked_;
+};
+
+void render_related_list(std::ostringstream &output,
+                         const domain::ArticleProposal &proposal) {
+  for (const auto &related : proposal.related_concepts) {
+    output << "- [[" << related.title << "]]";
+    if (!related.reason.empty()) {
+      output << " — " << domain::markdown_literal(related.reason);
+    }
+    output << citation_references(related.citations) << "\n";
+  }
+  if (!proposal.related_concepts.empty()) {
+    output << '\n';
+  }
+}
+
 std::string render_managed_content(const domain::ArticleProposal &proposal,
                                    const CitationState &citations) {
   std::ostringstream output;
   bool rendered_related_section = false;
+  InlineLinker linker(proposal);
 
   for (const auto &section : proposal.sections) {
     output << "## " << domain::markdown_literal(section.heading) << "\n\n";
@@ -162,34 +260,20 @@ std::string render_managed_content(const domain::ArticleProposal &proposal,
       if (block.kind == domain::BlockKind::bullet) {
         output << "- ";
       }
-      output << domain::markdown_literal(block.text) << citation_references(block.citations) << "\n\n";
+      output << linker.render(block.text) << citation_references(block.citations) << "\n\n";
     }
 
     if (section.key == domain::SectionKey::related_concepts) {
       rendered_related_section = true;
-      for (const auto &related : proposal.related_concepts) {
-        output << "- [[" << related.title << "]]";
-        if (!related.reason.empty()) {
-          output << " — " << domain::markdown_literal(related.reason);
-        }
-        output << citation_references(related.citations) << "\n";
-      }
-      if (!proposal.related_concepts.empty()) {
-        output << '\n';
-      }
+      render_related_list(output, proposal);
     }
   }
 
-  if (!rendered_related_section) {
+  // Without a model-written related section, list links under a heading of
+  // their own. With no related concepts, write no heading at all.
+  if (!rendered_related_section && !proposal.related_concepts.empty()) {
     output << "## Related concepts\n\n";
-    for (const auto &related : proposal.related_concepts) {
-      output << "- [[" << related.title << "]]";
-      if (!related.reason.empty()) {
-        output << " — " << domain::markdown_literal(related.reason);
-      }
-      output << citation_references(related.citations) << "\n";
-    }
-    output << '\n';
+    render_related_list(output, proposal);
   }
 
   output << "## Sources\n\n";

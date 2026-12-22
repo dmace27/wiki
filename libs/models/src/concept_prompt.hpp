@@ -8,7 +8,7 @@
 namespace kc::models::detail {
 
 /// Increment this whenever prompt wording or its schema contract changes.
-inline constexpr std::string_view concept_prompt_version = "concept-v3";
+inline constexpr std::string_view concept_prompt_version = "concept-v4";
 
 /// IDs are one-based positions in this request-local catalog. Every quote is
 /// sliced from the validated page text before the model is called.
