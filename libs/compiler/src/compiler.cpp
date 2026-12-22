@@ -22,6 +22,8 @@
 #include <chrono>
 #include <cstdint>
 #include <fstream>
+#include <functional>
+#include <iterator>
 #include <iomanip>
 #include <map>
 #include <optional>
@@ -145,6 +147,37 @@ class Transaction {
   storage::Database& database_;
   bool committed_{false};
 };
+
+/// Hold one SQLite read snapshot across several queries. Ends with ROLLBACK:
+/// it only ever reads.
+class ReadSnapshot {
+ public:
+  explicit ReadSnapshot(storage::Database& database) : database_(database) {
+    database_.execute("BEGIN;");
+  }
+  ~ReadSnapshot() {
+    try {
+      database_.execute("ROLLBACK;");
+    } catch (const storage::StorageError&) {
+      // Nothing was written; the connection closes right after.
+    }
+  }
+  ReadSnapshot(const ReadSnapshot&) = delete;
+  ReadSnapshot& operator=(const ReadSnapshot&) = delete;
+
+ private:
+  storage::Database& database_;
+};
+
+/// The message for a concept list whose source has moved on.
+std::string stale_list_message(const domain::SourceId& source_id,
+                               const domain::SourceVersionId& pinned,
+                               const domain::SourceVersionId& latest) {
+  return source_id.value + " now has version " + latest.value +
+         ", but the concept list was made from " + pinned.value +
+         "; its page numbers may not match. No proposal was created from the new version. "
+         "Run 'kc concepts " + source_id.value + "' again";
+}
 
 /// Persist and compare all generation inputs, including uncited context.
 /// Revision prevents an A -> B -> A edit from appearing unchanged.
@@ -426,12 +459,33 @@ class Compiler::Impl {
       std::unordered_map<std::string, nlohmann::json>* snapshots = nullptr,
       std::map<std::string, std::size_t>* waiting = nullptr) const {
     validate_options(options);
+    return load_pages(options, snapshots, nullptr, false, waiting);
+  }
+
+  /// Load verified eligible pages. With `all_pages`, every eligible page of the
+  /// filtered sources is returned in page order, without lexical ranking, and
+  /// `pending_review` collects pages held for review (used by discovery).
+  [[nodiscard]] std::vector<domain::ExtractedPage> load_pages(
+      const CompileOptions& options,
+      std::unordered_map<std::string, nlohmann::json>* snapshots,
+      std::vector<std::uint32_t>* pending_review, const bool all_pages,
+      std::map<std::string, std::size_t>* waiting = nullptr) const {
     static_cast<void>(read_config(project_root_));
+    const std::unordered_set<std::uint32_t> page_filter(options.page_numbers.begin(),
+                                                       options.page_numbers.end());
 
     try {
       storage::Database database(state_path());
       const auto requested_sources = validate_source_filters(
           database.native_handle(), options.source_ids);
+      // Check the pin and select the pages in one read transaction, so they
+      // cannot come from two different moments. validate_options guarantees
+      // exactly one source when a version is pinned.
+      ReadSnapshot snapshot(database);
+      if (options.source_version_id) {
+        require_version(database.native_handle(), options.source_ids.front(),
+                        *options.source_version_id);
+      }
       Statement statement(
           database.native_handle(),
           "SELECT p.page_id, p.source_version_id, p.page_number, "
@@ -458,9 +512,19 @@ class Compiler::Impl {
         const auto status = parse_text_status(statement.text(5));
         const auto text = statement.text(4);
         const auto require_review = statement.integer(14) != 0;
+        const auto page_number = static_cast<std::uint32_t>(statement.integer(2));
+        if (!page_filter.empty() && !page_filter.contains(page_number)) {
+          continue;
+        }
+        if (options.source_version_id && statement.text(1) != options.source_version_id->value) {
+          // Unreachable after require_version under one read; kept so a pinned
+          // selection can never return another version's page.
+          continue;
+        }
         // A source filter narrows selection but does not grant review.
-        if (status == domain::TextStatus::failed ||
-            domain::needs_extraction_review(status, require_review)) {
+        const auto held_for_review = domain::needs_extraction_review(status, require_review);
+        if (status == domain::TextStatus::failed || held_for_review) {
+          if (pending_review && held_for_review) pending_review->push_back(page_number);
           // Count it only if it would have been selected once reviewed.
           if (waiting && (!requested_sources.empty() ||
                           relevance_score(statement.text(7), text, options.concept_title) != 0U)) {
@@ -488,8 +552,9 @@ class Compiler::Impl {
         candidate.normalized_source_name =
             normalize_match_text(candidate.source_name);
         candidate.relevance_score =
-            relevance_score(candidate.source_name, candidate.page.text,
-                            options.concept_title);
+            all_pages ? 0U
+                      : relevance_score(candidate.source_name, candidate.page.text,
+                                        options.concept_title);
         if (candidate.relevance_score != 0U || !requested_sources.empty()) {
           candidates.push_back(std::move(candidate));
         }
@@ -502,7 +567,8 @@ class Compiler::Impl {
           std::ranges::any_of(candidates, [](const CandidatePage& candidate) {
             return candidate.relevance_score != 0U;
           });
-      if (has_lexical_match) {
+      // Pages chosen by concept discovery are all kept; ranking only orders them.
+      if (has_lexical_match && page_filter.empty()) {
         std::erase_if(candidates, [](const CandidatePage& candidate) {
           return candidate.relevance_score == 0U;
         });
@@ -657,7 +723,239 @@ class Compiler::Impl {
         .selected_page_count = selected_page_count};
   }
 
+  [[nodiscard]] ConceptDiscoveryResult discover_concepts(
+      const domain::SourceId& source_id,
+      const std::function<void(const DiscoveryWindow&)>& on_window) const {
+    validate_options({.concept_title = "discovery", .source_ids = {source_id}});
+    ConceptDiscoveryResult result{.source_id = source_id,
+                                  .source_version_id = latest_version(source_id),
+                                  .model = std::string(model_runner_->model_name())};
+    // Pinned: the pages read are those of the version the result names.
+    const auto pages = load_pages(
+        {.source_ids = {source_id}, .source_version_id = result.source_version_id}, nullptr,
+        &result.pending_review_pages, true);
+    result.eligible_page_count = pages.size();
+
+    std::vector<models::DiscoveryPage> discovery_pages;
+    discovery_pages.reserve(pages.size());
+    for (const auto& page : pages) discovery_pages.push_back({page.page_number, page.text});
+    const auto known_titles = open_and_applied_titles();
+
+    std::vector<models::DiscoveredTitle> titles;
+    for (auto& window : discovery_windows(std::move(discovery_pages))) {
+      DiscoveryWindow report;
+      for (const auto& page : window) report.pages.push_back(page.page_number);
+      models::ConceptDiscoveryRunResult run;
+      try {
+        run = model_runner_->discover_concepts({.pages = std::move(window),
+                                                .known_titles = known_titles});
+      } catch (const models::ModelError& error) {
+        throw CompilerError(compiler_kind(error.kind()), error.what());
+      }
+      report.run_id = run.run_id;
+      report.status = run.status;
+      if (!run.issues.empty()) report.error = run.issues.front().message;
+      std::ranges::move(run.concepts, std::back_inserter(titles));
+      if (on_window) on_window(report);
+      result.windows.push_back(std::move(report));
+    }
+
+    // A revision imported while the model was reading would make these page
+    // numbers describe a version the list no longer names.
+    if (const auto latest = latest_version(source_id); latest != result.source_version_id) {
+      throw CompilerError(CompilerErrorKind::invalid_state,
+                          source_id.value + " got a new version (" + latest.value +
+                              ") during discovery; run 'kc concepts " + source_id.value + "' again");
+    }
+    auto merged = merge_concept_candidates(titles);
+    result.skipped = std::move(merged.skipped);
+    resolve_discovered(merged.concepts, result);
+    return result;
+  }
+
+  [[nodiscard]] std::vector<BulkCompileItem> compile_concepts(
+      const domain::SourceId& source_id, const std::vector<ConceptCandidate>& concepts,
+      const std::optional<domain::SourceVersionId>& expected_version,
+      const std::function<void(const BulkCompileItem&)>& on_item) {
+    validate_options({.concept_title = "bulk compile", .source_ids = {source_id}});
+    const auto pinned = expected_version.value_or(latest_version(source_id));
+    if (const auto latest = latest_version(source_id); latest != pinned) {
+      throw CompilerError(CompilerErrorKind::invalid_state,
+                          stale_list_message(source_id, pinned, latest));
+    }
+    bool stale = false;
+    // Two model failures in a row usually mean the service is down; waiting
+    // out a timeout for every remaining concept would only delay the report.
+    constexpr int give_up_after_model_failures = 2;
+    int consecutive_model_failures = 0;
+    std::vector<BulkCompileItem> items;
+    for (const auto& candidate : concepts) {
+      BulkCompileItem item{.title = candidate.title};
+      if (stale || consecutive_model_failures >= give_up_after_model_failures) {
+        item.outcome = BulkCompileOutcome::not_attempted;
+      } else if (auto open = open_proposal_for(candidate.title)) {
+        item.outcome = BulkCompileOutcome::already_open;
+        item.open_proposal_id = std::move(open);
+      } else {
+        try {
+          item.result = compile({.concept_title = candidate.title,
+                                 .source_ids = {source_id},
+                                 .page_numbers = candidate.pages,
+                                 .source_version_id = pinned});
+          item.outcome = BulkCompileOutcome::proposed;
+          consecutive_model_failures = 0;
+        } catch (const CompilerError& error) {
+          item.outcome = BulkCompileOutcome::failed;
+          item.error_kind = error.kind();
+          item.error = error.what();
+          consecutive_model_failures =
+              error.kind() == CompilerErrorKind::model_failed ? consecutive_model_failures + 1 : 0;
+          // The source moved on, either before selection (the pin refused it)
+          // or during generation (publication refused the stale pages). The
+          // rest of the list refers to the old version, so stop here.
+          if (const auto latest = latest_version(source_id); latest != pinned) {
+            stale = true;
+            item.error_kind = CompilerErrorKind::invalid_state;
+            item.error = stale_list_message(source_id, pinned, latest);
+          }
+        } catch (const storage::StorageError& error) {
+          item.outcome = BulkCompileOutcome::failed;
+          item.error_kind = CompilerErrorKind::state_error;
+          item.error = error.what();
+        }
+      }
+      if (on_item) on_item(item);
+      items.push_back(std::move(item));
+    }
+    return items;
+  }
+
  private:
+  /// Fail with `invalid_state` unless `pinned` is still the source's latest
+  /// version. Runs on the caller's connection and snapshot.
+  static void require_version(sqlite3* connection, const domain::SourceId& source_id,
+                              const domain::SourceVersionId& pinned) {
+    Statement statement(connection,
+                        "SELECT source_version_id FROM source_versions WHERE source_id = ? "
+                        "ORDER BY rowid DESC LIMIT 1");
+    statement.bind_text(1, source_id.value);
+    if (statement.step() != SQLITE_ROW) {
+      throw CompilerError(CompilerErrorKind::source_not_found,
+                          "source has no imported version: " + source_id.value);
+    }
+    if (const domain::SourceVersionId latest{statement.text(0)}; latest != pinned) {
+      throw CompilerError(CompilerErrorKind::invalid_state,
+                          stale_list_message(source_id, pinned, latest));
+    }
+  }
+
+  /// The newest version of an active source, which compile and discovery use.
+  [[nodiscard]] domain::SourceVersionId latest_version(const domain::SourceId& source_id) const {
+    try {
+      storage::Database database(state_path());
+      static_cast<void>(validate_source_filters(database.native_handle(), {source_id}));
+      Statement statement(database.native_handle(),
+                          "SELECT source_version_id FROM source_versions WHERE source_id = ? "
+                          "ORDER BY rowid DESC LIMIT 1");
+      statement.bind_text(1, source_id.value);
+      if (statement.step() != SQLITE_ROW) {
+        throw CompilerError(CompilerErrorKind::source_not_found,
+                            "source has no imported version: " + source_id.value);
+      }
+      return {statement.text(0)};
+    } catch (const storage::StorageError& error) {
+      throw CompilerError(CompilerErrorKind::state_error,
+                          "could not read compiler state: " + std::string(error.what()));
+    }
+  }
+
+  /// Pending and approved proposals keyed by concept identity. Updates are
+  /// included, unlike the create-only identity scan used for slugs.
+  [[nodiscard]] std::unordered_map<std::string, domain::ProposalId> open_proposals() const {
+    std::unordered_map<std::string, domain::ProposalId> open;
+    storage::Database database(state_path());
+    Statement statement(database.native_handle(),
+                        "SELECT proposal_id, json_extract(payload_json, '$.article.title') "
+                        "FROM proposals WHERE status IN ('pending', 'approved') "
+                        "ORDER BY proposal_id");
+    while (statement.step() == SQLITE_ROW) {
+      const auto title = statement.text(1);
+      if (title.empty()) continue;
+      try {
+        open.try_emplace(domain::concept_identity_key(title), domain::ProposalId{statement.text(0)});
+      } catch (const std::invalid_argument&) {
+        // Legacy payloads with unusable titles cannot match a new concept.
+      }
+    }
+    return open;
+  }
+
+  [[nodiscard]] std::optional<domain::ProposalId> open_proposal_for(const std::string& title) const {
+    std::string key;
+    try {
+      key = domain::concept_identity_key(title);
+    } catch (const std::invalid_argument&) {
+      return std::nullopt;  // compile reports the invalid title itself
+    }
+    auto open = open_proposals();
+    const auto found = open.find(key);
+    if (found == open.end()) return std::nullopt;
+    return found->second;
+  }
+
+  /// Titles the discovery prompt asks the model to reuse.
+  [[nodiscard]] std::vector<std::string> open_and_applied_titles() const {
+    // Bound the prompt; a larger catalog would need retrieval, not a list.
+    constexpr std::size_t max_known_titles = 200;
+    std::vector<std::string> titles;
+    storage::Database database(state_path());
+    Statement statement(database.native_handle(),
+                        "SELECT title FROM articles UNION "
+                        "SELECT json_extract(payload_json, '$.article.title') FROM proposals "
+                        "WHERE status IN ('pending', 'approved') ORDER BY 1 LIMIT ?");
+    statement.bind_integer(1, static_cast<std::int64_t>(max_known_titles));
+    while (statement.step() == SQLITE_ROW) {
+      if (!statement.is_null(0)) titles.push_back(statement.text(0));
+    }
+    return titles;
+  }
+
+  /// Apply the same identity, slug, and destination checks compile uses, and
+  /// decide each concept's action. Conflicts become skipped entries.
+  void resolve_discovered(const std::vector<ConceptCandidate>& candidates,
+                          ConceptDiscoveryResult& result) const {
+    const auto open = open_proposals();
+    std::unordered_set<std::string> seen;
+    for (const auto& candidate : candidates) {
+      storage::ConceptTarget target;
+      try {
+        target = find_article_target(candidate.title);
+      } catch (const CompilerError& error) {
+        if (error.kind() != CompilerErrorKind::invalid_concept) throw;
+        result.skipped.push_back({candidate.title, error.what(), candidate.pages});
+        continue;
+      }
+      const auto key = domain::concept_identity_key(target.title);
+      // An applied article's stored spelling can fold two candidates together.
+      if (!seen.insert(key).second) {
+        result.skipped.push_back(
+            {candidate.title, "same concept as '" + target.title + "' listed above", candidate.pages});
+        continue;
+      }
+      DiscoveredConcept concept_entry{.title = target.title,
+                                      .article_id = target.article_id,
+                                      .pages = candidate.pages};
+      if (const auto found = open.find(key); found != open.end()) {
+        concept_entry.action = ConceptAction::already_open;
+        concept_entry.open_proposal_id = found->second;
+      } else {
+        concept_entry.action =
+            target.article_id ? ConceptAction::update : ConceptAction::create;
+      }
+      result.concepts.push_back(std::move(concept_entry));
+    }
+  }
+
   [[nodiscard]] std::filesystem::path state_path() const {
     try {
       domain::validate_project_paths(project_root_, config_);
@@ -687,6 +985,12 @@ class Compiler::Impl {
             CompilerErrorKind::source_not_found,
             "source filters must not be empty");
       }
+    }
+    // Page numbers are per source, so a page filter needs exactly one.
+    if ((!options.page_numbers.empty() || options.source_version_id) &&
+        options.source_ids.size() != 1U) {
+      throw CompilerError(CompilerErrorKind::validation_failed,
+                          "a page or version restriction requires exactly one source");
     }
   }
 
@@ -1093,6 +1397,29 @@ CompileResult Compiler::compile(const CompileOptions& options) {
   } catch (const storage::StorageError& error) {
     throw CompilerError(CompilerErrorKind::state_error,
                         "could not read update history: " + std::string(error.what()));
+  }
+}
+
+ConceptDiscoveryResult Compiler::discover_concepts(
+    const domain::SourceId& source_id,
+    const std::function<void(const DiscoveryWindow&)>& on_window) {
+  try {
+    return impl_->discover_concepts(source_id, on_window);
+  } catch (const storage::StorageError& error) {
+    throw CompilerError(CompilerErrorKind::state_error,
+                        "could not read compiler state: " + std::string(error.what()));
+  }
+}
+
+std::vector<BulkCompileItem> Compiler::compile_concepts(
+    const domain::SourceId& source_id, const std::vector<ConceptCandidate>& concepts,
+    const std::optional<domain::SourceVersionId>& expected_version,
+    const std::function<void(const BulkCompileItem&)>& on_item) {
+  try {
+    return impl_->compile_concepts(source_id, concepts, expected_version, on_item);
+  } catch (const storage::StorageError& error) {
+    throw CompilerError(CompilerErrorKind::state_error,
+                        "could not read compiler state: " + std::string(error.what()));
   }
 }
 

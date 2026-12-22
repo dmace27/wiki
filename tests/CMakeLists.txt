@@ -3,6 +3,7 @@ find_package(nlohmann_json_schema_validator CONFIG REQUIRED)
 
 # Compile all Catch2 test cases into one test executable.
 add_executable(kc_tests
+  integration/bulk_concepts_tests.cpp
   integration/compiler_tests.cpp
   integration/end_to_end_tests.cpp
   integration/extraction_integrity_tests.cpp
@@ -17,6 +18,7 @@ add_executable(kc_tests
   integration/search_index_tests.cpp
   unit/markdown_tests.cpp
   unit/rendered_diff_tests.cpp
+  unit/concept_discovery_tests.cpp
   unit/concept_identity_tests.cpp
   unit/concept_links_tests.cpp
   unit/blank_page_tests.cpp
@@ -192,3 +194,14 @@ add_test(
       -DKC_TEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/private-files-guard
       -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/private_files_guard_test.cmake
 )
+
+# Bulk concepts through the real CLI, with a fake Ollama server in Python.
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+  add_test(
+    NAME kc_cli_bulk_concepts
+    COMMAND
+      ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/cli/bulk_concepts_smoke.py
+        --kc $<TARGET_FILE:kc>
+  )
+endif()

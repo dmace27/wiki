@@ -21,6 +21,25 @@ struct ArticlePreview {
   std::optional<bool> matches_approval;
 };
 
+/// Every pending proposal, split into the approvable batch and the rest.
+struct BatchPreview {
+  /// Valid previews, ordered by proposal ID. Approving the batch approves
+  /// exactly these, each with its own preview token.
+  std::vector<ArticlePreview> proposals;
+  /// Pending proposals that cannot be approved now (invalid, colliding, or
+  /// stale), each with at least one issue. They need individual attention.
+  std::vector<ArticlePreview> excluded;
+  /// `batch_token(proposals)`, or empty when nothing can be approved.
+  std::string token;
+};
+
+/// SHA-256 over the canonical JSON
+/// `{"kind":"kc-batch-approval-v1","items":[{"proposal_id","preview_sha256"}...]}`
+/// with items in proposal ID order. It binds the exact set of proposals and
+/// each one's exact rendering, so any added, removed, or changed proposal
+/// changes the token.
+[[nodiscard]] std::string batch_token(const std::vector<ArticlePreview>& proposals);
+
 /// Read-only preview service. Rendering is pure and shared with apply; previews
 /// do not copy sources, make backups, alter proposal state, or write the vault.
 class PreviewService {
@@ -28,9 +47,13 @@ class PreviewService {
   explicit PreviewService(std::filesystem::path root);
   [[nodiscard]] ArticlePreview preview(const domain::ProposalId& proposal_id,
                                        const ApplyOptions& options = {}) const;
+  /// Preview every pending proposal in one read transaction. Batches never
+  /// carry `allow_overwrite_user_file`; a collision is excluded instead.
+  [[nodiscard]] BatchPreview preview_pending() const;
  private:
   std::filesystem::path root_;
   domain::ProjectConfig config_;
 };
 [[nodiscard]] nlohmann::json preview_json(const ArticlePreview& preview);
+[[nodiscard]] nlohmann::json batch_preview_json(const BatchPreview& batch);
 }  // namespace kc::vault

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "kc/domain/types.hpp"
+#include "kc/models/concept_discovery.hpp"
 #include "kc/models/language_model.hpp"
 #include "kc/models/ollama_language_model.hpp"
 #include "kc/models/proposal_validator.hpp"
@@ -34,6 +35,14 @@ struct ModelRunResult {
   std::vector<domain::ValidationIssue> issues;
 };
 
+/// Durable result of one concept-discovery attempt over a window of pages.
+struct ConceptDiscoveryRunResult {
+  domain::RunId run_id;
+  domain::ModelRunStatus status{domain::ModelRunStatus::failed};
+  std::vector<DiscoveredTitle> concepts;
+  std::vector<domain::ValidationIssue> issues;
+};
+
 /// Loads model configuration, executes one provider request, validates it, and
 /// records a redacted audit row.
 ///
@@ -54,6 +63,15 @@ class ModelRunner {
 
   [[nodiscard]] ModelRunResult generate_concept(
       const ProposalGenerationRequest& request);
+
+  /// Ask the model which concepts a window of pages covers, strictly parse the
+  /// reply, and record a redacted `model_runs` row with
+  /// `concept_discovery_prompt_version`. Never creates proposals.
+  [[nodiscard]] ConceptDiscoveryRunResult discover_concepts(
+      const ConceptDiscoveryRequest& request);
+
+  /// Name of the model that serves both kinds of request.
+  [[nodiscard]] std::string_view model_name() const noexcept;
 
  private:
   std::filesystem::path project_root_;

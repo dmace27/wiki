@@ -19,6 +19,7 @@ relevant document and explain the migration.
 | [Concept identity](CONCEPT_IDENTITY.md) | Canonical titles, Unicode matching, slug collisions, portable filenames, and Task 3 verification. |
 | [Extraction integrity](EXTRACTION_INTEGRITY.md) | Canonical path ownership, retained evidence hashes, UTF-8, and Task 6 race verification. |
 | [Accumulated knowledge](ACCUMULATED_KNOWLEDGE.md) | Additive updates, explicit regeneration, base revisions, and Task 7 verification. |
+| [Bulk concepts](BULK_CONCEPTS.md) | Concept discovery, the concept-list file, bulk compile, batch approval tokens, and batch apply. |
 | [Review experience](REVIEW_EXPERIENCE.md) | Exact rendered previews, approval tokens, OCR acceptance/opening, and Task 8 verification. |
 | [Apply recovery](APPLY_RECOVERY.md) | Durable journals, crash reconciliation, external editor protection, history/restore, and Task 9 verification. |
 | [Source copies and vault maintenance](VAULT_MAINTENANCE.md) | Readable source-copy names, disk use, `kc vault check`, and `kc vault reindex`. |

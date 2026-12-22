@@ -294,6 +294,21 @@ Updates capture the applied article revision and managed bytes. Managed edits
 or another apply invalidate the proposal; compile and review again. Keep manual
 notes outside the markers. See [accumulated knowledge and legacy recovery](docs/ACCUMULATED_KNOWLEDGE.md).
 
+To turn a whole reviewed source into articles, let the model list its concepts,
+curate the list, and review the proposals together. You still approve once,
+deliberately, and each article is still applied atomically:
+
+```bash
+./build/dev/apps/kc/kc concepts src_01J... --out concepts.json
+./build/dev/apps/kc/kc compile --concepts-file concepts.json   # or: compile --all-from src_01J...
+./build/dev/apps/kc/kc proposal preview --all-pending --review-file review.md
+./build/dev/apps/kc/kc proposal approve --all-pending --preview BATCH_SHA256
+./build/dev/apps/kc/kc apply --all-approved
+```
+
+See [bulk concepts](docs/BULK_CONCEPTS.md) for the merge rules, the list
+format, and what happens if an apply fails partway.
+
 Approve a reviewed proposal, then apply it as a separate operation:
 
 ```bash

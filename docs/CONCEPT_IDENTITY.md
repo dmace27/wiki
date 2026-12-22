@@ -187,6 +187,15 @@ file: new `[[Title]]` links would not find it, and Obsidian's automatic link
 updates would edit other articles' managed sections, which
 `kc vault check` reports as `managed_section_changed`.
 
+## Concept discovery
+
+`kc concepts` merges model-suggested titles with these same rules and nothing
+else: case, whitespace, and NFC variants become one concept, while synonyms stay
+distinct. Nonportable titles and distinct titles sharing a slug are listed as
+skipped, never renamed. Each remaining title is then resolved exactly as
+compile resolves it, so an applied article keeps its stored title and becomes
+an update. See [bulk concepts](BULK_CONCEPTS.md).
+
 ## Existing projects
 
 No schema migration is needed for the rejection policy. Existing schema-3

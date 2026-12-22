@@ -4,10 +4,13 @@
 #include "kc/storage/file_operation.hpp"
 
 #include <filesystem>
+#include <functional>
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace kc::vault {
 struct ArticlePreview;
@@ -53,6 +56,23 @@ struct ApplyResult {
   domain::Sha256 content_sha256;
 };
 
+/// What `apply_approved` did with one approved proposal.
+enum class BatchApplyOutcome {
+  applied,        ///< Written atomically, with its own journal and backup.
+  failed,         ///< Refused or failed; see `error`. Later ones were not tried.
+  skipped,        ///< Approved with overwrite consent, which a batch never gives.
+  not_attempted,  ///< An earlier proposal failed, so this one was left approved.
+};
+[[nodiscard]] std::string_view to_string(BatchApplyOutcome value);
+
+struct BatchApplyItem {
+  domain::ProposalId proposal_id;
+  BatchApplyOutcome outcome{BatchApplyOutcome::not_attempted};
+  std::optional<ApplyResult> result;
+  std::optional<VaultErrorKind> error_kind;
+  std::string error;
+};
+
 /// Review and safely apply structured article proposals.
 ///
 /// VaultWriter is the only MVP component with a vault-writing capability. It
@@ -71,6 +91,20 @@ public:
   /// Collision consent must match preview and apply; missing/stale tokens fail.
   void approve(const domain::ProposalId &proposal_id,
                const std::string& preview_token = {}, const ApplyOptions& options = {});
+
+  /// Approve every proposal in the inspected batch, in one transaction. The
+  /// batch is rebuilt first; if its token differs from `batch_token`, because
+  /// a proposal was added, removed, or changed, nothing is approved. Each
+  /// proposal records its own preview token, exactly as single approval does.
+  /// Returns the approved IDs in order.
+  [[nodiscard]] std::vector<domain::ProposalId> approve_pending(const std::string& batch_token);
+
+  /// Apply every approved proposal in proposal ID order, one at a time through
+  /// `apply`. Each article is atomic and recoverable on its own; the batch is
+  /// not one cross-file transaction. Stops at the first failure so it never
+  /// adds work on top of an interrupted or refused apply; a rerun continues.
+  [[nodiscard]] std::vector<BatchApplyItem> apply_approved(
+      const std::function<void(const BatchApplyItem&)>& on_item = {});
 
   /// Apply an approved proposal and return its durable audit information.
   [[nodiscard]] ApplyResult apply(const domain::ProposalId &proposal_id,

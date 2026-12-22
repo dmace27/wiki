@@ -192,12 +192,13 @@ void record_model_run(
 }
 
 std::string request_hash(const LanguageModel& model,
-                         const LanguageModelRequest& request) {
+                         const LanguageModelRequest& request,
+                         const std::string_view prompt_version = detail::concept_prompt_version) {
   // Persist only this digest, never source evidence or complete prompts.
   const nlohmann::json audit_input{
       {"provider", model.provider_name()},
       {"model", model.model_name()},
-      {"prompt_version", detail::concept_prompt_version},
+      {"prompt_version", prompt_version},
       {"system_prompt", request.system_prompt},
       {"user_prompt", request.user_prompt},
       {"response_schema", request.response_schema}};
@@ -364,6 +365,62 @@ ModelRunResult ModelRunner::generate_concept(
       .run_id = run_id,
       .status = domain::ModelRunStatus::completed,
       .proposal = std::move(*parsed.value)};
+}
+
+ConceptDiscoveryRunResult ModelRunner::discover_concepts(
+    const ConceptDiscoveryRequest& request) {
+  if (request.pages.empty()) {
+    throw ModelError(ModelErrorKind::invalid_request, "concept discovery needs at least one page");
+  }
+  const auto prompt = build_concept_discovery_prompt(request);
+  const auto version = concept_discovery_prompt_version;
+  const auto hash = request_hash(*language_model_, prompt, version);
+  const auto run_id = domain::generate_run_id();
+  const auto started_at = utc_now();
+  const auto state_path = checked_state_path(project_root_, config_);
+  const auto record = [&](const domain::ModelRunStatus status,
+                          const std::optional<std::string>& response,
+                          const std::optional<std::string_view> error) {
+    record_model_run(state_path, run_id, language_model_->provider_name(),
+                     language_model_->model_name(), version, hash, status, started_at,
+                     response, error);
+  };
+
+  LanguageModelResponse response;
+  try {
+    response = language_model_->generate(prompt);
+  } catch (const std::exception&) {
+    // As for proposals, never persist provider exception text.
+    record(domain::ModelRunStatus::failed, std::nullopt, "local model request failed");
+    return {.run_id = run_id,
+            .status = domain::ModelRunStatus::failed,
+            .issues = {{"/", "local model request failed"}}};
+  }
+
+  auto parsed = parse_concept_discovery_response(response.content, request);
+  if (!parsed) {
+    record(domain::ModelRunStatus::invalid_response,
+           redacted_invalid_response(response.content, parsed.issues.size()),
+           "model response failed validation");
+    return {.run_id = run_id,
+            .status = domain::ModelRunStatus::invalid_response,
+            .issues = std::move(parsed.issues)};
+  }
+
+  // Keep the validated list, which holds titles and page numbers only.
+  auto audit = nlohmann::json::array();
+  for (const auto& concept_title : *parsed.value) {
+    audit.push_back({{"title", concept_title.title}, {"pages", concept_title.pages}});
+  }
+  record(domain::ModelRunStatus::completed, nlohmann::json{{"concepts", audit}}.dump(),
+         std::nullopt);
+  return {.run_id = run_id,
+          .status = domain::ModelRunStatus::completed,
+          .concepts = std::move(*parsed.value)};
+}
+
+std::string_view ModelRunner::model_name() const noexcept {
+  return language_model_->model_name();
 }
 
 }  // namespace kc::models

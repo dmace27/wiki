@@ -2,6 +2,7 @@
 # model generation, and transactional proposal persistence.
 add_library(kc_compiler STATIC
   src/compiler.cpp
+  src/discovery.cpp
 )
 
 add_library(kc::compiler ALIAS kc_compiler)
