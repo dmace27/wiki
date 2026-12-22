@@ -16,7 +16,24 @@ struct SuggestionFlag {
   std::vector<std::string> swapped;    ///< Pairs such as `A_2|A_1` OCR read in the other order.
   std::vector<std::string> words;      ///< Words OCR read nothing like there.
   std::vector<std::string> missing;    ///< OCR lines after this one that the suggestion lacks.
-  std::vector<std::string> draft_lines;  ///< What OCR read there; may be empty.
+  std::vector<std::string> draft_lines;  ///< What OCR read there; may be empty, and ends in "…" if cut off.
+};
+
+/// Parts of a page that had too much text to compare. Without this, a page that
+/// was not checked would look like a page without problems.
+struct UncheckedParts {
+  bool page{false};                ///< Nothing was compared, so there are no flags.
+  std::vector<std::size_t> lines;  ///< One-based suggestion lines, in order, compared only
+                                   ///< for digits and signs, not for order and words.
+  std::size_t draft_lines{0};      ///< OCR lines not looked for in the suggestion.
+
+  [[nodiscard]] bool empty() const { return !page && lines.empty() && draft_lines == 0U; }
+};
+
+/// Everything `check_suggestion` found, and what it could not check.
+struct SuggestionCheck {
+  std::vector<SuggestionFlag> flags;
+  UncheckedParts unchecked;
 };
 
 /// Compare a model's suggestion with the independent OCR draft of the same page.
@@ -34,8 +51,11 @@ struct SuggestionFlag {
 ///
 /// Small changes to words and symbols, garbled lines OCR misses entirely, and a
 /// wrong `1` (which OCR loses too often to be a signal) are not detected.
-[[nodiscard]] std::vector<SuggestionFlag> check_suggestion(std::string_view draft,
-                                                           std::string_view suggestion);
+///
+/// Time and memory are bounded for texts of any size. Far beyond the size of a
+/// real page, the costliest checks are left out first and then the whole
+/// comparison; `unchecked` says which.
+[[nodiscard]] SuggestionCheck check_suggestion(std::string_view draft, std::string_view suggestion);
 
 /// Whether a suggestion has any text besides `[illegible]` markers, which the
 /// model writes where it could read nothing. Without any, there is nothing to
@@ -49,6 +69,7 @@ struct SuggestionReviewPage {
   std::string suggestion;
   bool draft_is_blank{false};  ///< OCR read nothing, so flags mean little.
   std::vector<SuggestionFlag> flags;
+  UncheckedParts unchecked;
 };
 
 /// Render page images beside their suggestions, with flagged lines highlighted,

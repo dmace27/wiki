@@ -627,6 +627,7 @@ TEST_CASE("altered, stale, and competing suggestions are refused", "[batch-revie
   // A rerun flags kept suggestions again without calling the model.
   CHECK(reviewer.suggest_exported_pages(source_id, folder, model)[2].flags.size() == 1U);
   CHECK(model.requests.size() == 3U);
+  CHECK(suggested[2].unchecked.empty());
 
   // Page 1's suggestion was altered, page 2 changed after export, and page 3
   // has the reviewer's own edits.

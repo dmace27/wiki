@@ -37,6 +37,7 @@ the manifest only, and reaches the database when the reviewer accepts its page.
 whose digits or comparison signs the draft lacks, symbols OCR read in the other
 order, words OCR read nothing like, and OCR lines the suggestion lacks. A
 weighted edit distance that knows usual OCR confusions places each line on the
-OCR text. The file also recognizes suggestions that are only `[illegible]` and
-renders `review.html`. It
+OCR text. Fixed work limits bound its time and memory for texts of any size, and
+`UncheckedParts` reports what they left out. The file also recognizes
+suggestions that are only `[illegible]` and renders `review.html`. It
 is pure: it reads and writes no files.

@@ -261,6 +261,11 @@ The terminal prints the count for each new page, and JSON lists the lines.
   symbols, a wrong `1`, and missing lines that OCR also garbled are not
   detected. OCR loses the `1` in most fractions, so checking it would highlight
   far more correct lines.
+- A page with far more text than a handwritten page can hold, such as when the
+  model repeats itself, is compared only in part. Very long lines are then
+  checked for numbers and signs only. Above 64 KiB of text, or with too many
+  lines, the page is not compared at all. `review.html` and the terminal say so,
+  because no highlights on such a page does not mean it is correct.
 - To check a folder from an earlier version, run `--suggest-dir` on it again.
   Pages that already have a suggestion do not use the model.
 

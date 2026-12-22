@@ -403,12 +403,15 @@ std::vector<PageSuggestionResult> ReviewService::suggest_exported_pages(
     // and never stored where they could go stale.
     const auto add_to_review = [&](const std::string& draft, const std::string& suggestion) {
       result.text_path = path;
-      result.flags = check_suggestion(draft, suggestion);
+      auto check = check_suggestion(draft, suggestion);
+      result.flags = std::move(check.flags);
+      result.unchecked = std::move(check.unchecked);
       review_pages.push_back({.page_number = exported.page_number,
                               .image_file = page_file_name(exported.page_number, ".png"),
                               .suggestion = suggestion,
                               .draft_is_blank = without_editor_changes(draft).empty(),
-                              .flags = result.flags});
+                              .flags = result.flags,
+                              .unchecked = result.unchecked});
     };
     try {
       const auto page = std::ranges::find(review.pages, exported.page_number,

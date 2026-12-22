@@ -2,9 +2,10 @@
 
 #include <algorithm>
 #include <array>
-#include <cmath>
+#include <cstdint>
 #include <iterator>
 #include <map>
+#include <numeric>
 #include <optional>
 #include <sstream>
 #include <utility>
@@ -16,6 +17,58 @@ namespace {
 using Characters = std::vector<std::string>;
 /// How often each character and each pair of neighbors occurs in a line.
 using Features = std::map<std::string, int>;
+
+// --- Limits --------------------------------------------------------------------
+//
+// Comparing two texts takes work proportional to the product of their lengths.
+// A handwritten page has a few thousand characters, but a model stuck repeating
+// itself, or a wrong text layer, can produce far more. The limits count work
+// instead of time, so a page gets the same flags on every machine.
+
+/// Longest draft or suggestion that is compared at all.
+constexpr std::size_t longest_text_bytes = 64U * 1024U;
+/// Work allowed for matching the lines of one page with each other.
+constexpr std::size_t line_matching_work = 20'000'000;
+/// Work allowed on one page for symbol and word checks, and again for missing
+/// lines. It also bounds the largest alignment table, at one byte per unit.
+constexpr std::size_t character_matching_work = 20'000'000;
+/// OCR text repeated with one flag and with all flags of a page, in bytes.
+/// Unmatched OCR text belongs to many suggestion lines, so copying all of it for
+/// each could fill memory.
+constexpr std::size_t longest_shown_draft = 2000;
+constexpr std::size_t longest_shown_draft_on_page = 1024U * 1024U;
+
+/// Work left for a group of checks. A check that does not fit is refused, but a
+/// smaller one after it may still run.
+class WorkBudget {
+ public:
+  explicit WorkBudget(const std::size_t work) : left_(work) {}
+
+  /// Take the work for a check, or return false if the check must be skipped.
+  [[nodiscard]] bool spend(const std::size_t work) {
+    if (work > left_) return false;
+    left_ -= work;
+    return true;
+  }
+
+ private:
+  std::size_t left_;
+};
+
+/// Steps to compare two texts. Counting one extra character on each side makes
+/// comparisons with empty text cost something too.
+std::size_t comparison_work(const std::size_t left, const std::size_t right) {
+  return (left + 1U) * (right + 1U);
+}
+
+/// Indexes from cheapest to most expensive, so that a few huge lines cannot use
+/// up the budget of the ordinary ones.
+std::vector<std::size_t> cheapest_first(const std::vector<std::size_t>& work) {
+  std::vector<std::size_t> order(work.size());
+  std::iota(order.begin(), order.end(), std::size_t{0});
+  std::ranges::stable_sort(order, {}, [&](const std::size_t index) { return work[index]; });
+  return order;
+}
 
 /// Lines less alike than this are treated as unrelated.
 constexpr double minimum_similarity = 0.25;
@@ -128,32 +181,46 @@ double similarity(const Features& left, const Features& right) {
 /// Find the suggestion line each draft line belongs to, keeping both in reading
 /// order and maximizing total similarity. Several draft lines may share one
 /// suggestion line, because OCR splits stacked fractions. Unlike lines stay unset.
-std::vector<std::optional<std::size_t>> align(const std::vector<Features>& draft,
+/// Returns nothing if the page has too many or too long lines to match.
+std::optional<std::vector<std::optional<std::size_t>>> align(const std::vector<Features>& draft,
                                               const std::vector<Features>& suggestion) {
-  enum class Step { skip_draft_line, next_suggestion_line, match };
+  enum class Step : std::uint8_t { skip_draft_line, next_suggestion_line, match };
   const auto rows = draft.size();
   const auto columns = suggestion.size();
-  // best[i][j] is the highest total for draft lines from i and suggestion lines from j.
-  std::vector best(rows + 1U, std::vector<double>(columns + 1U, 0.0));
-  std::vector steps(rows, std::vector(columns + 1U, Step::skip_draft_line));
+  const auto feature_count = [](const std::vector<Features>& lines) {
+    std::size_t count = 0;
+    for (const auto& line : lines) count += line.size();
+    return count;
+  };
+  // Every pair of lines is compared, feature by feature.
+  const auto work = comparison_work(rows, columns) + rows * feature_count(suggestion) +
+                    columns * feature_count(draft);
+  if (work > line_matching_work) return std::nullopt;
+  // best[j] is the highest total for draft lines from i and suggestion lines
+  // from j; below[j] is the same for draft lines from i + 1.
+  std::vector best(columns + 1U, 0.0);
+  std::vector below(columns + 1U, 0.0);
+  std::vector<Step> steps(rows * (columns + 1U), Step::skip_draft_line);
   for (auto i = rows; i-- > 0U;) {
+    std::swap(best, below);
     for (auto j = columns + 1U; j-- > 0U;) {
-      best[i][j] = best[i + 1U][j];
+      auto& step = steps[i * (columns + 1U) + j];
+      best[j] = below[j];
       if (j == columns) continue;
-      if (best[i][j + 1U] > best[i][j]) {
-        best[i][j] = best[i][j + 1U];
-        steps[i][j] = Step::next_suggestion_line;
+      if (best[j + 1U] > best[j]) {
+        best[j] = best[j + 1U];
+        step = Step::next_suggestion_line;
       }
       const auto score = similarity(draft[i], suggestion[j]);
-      if (score >= minimum_similarity && score + best[i + 1U][j] >= best[i][j]) {
-        best[i][j] = score + best[i + 1U][j];
-        steps[i][j] = Step::match;
+      if (score >= minimum_similarity && score + below[j] >= best[j]) {
+        best[j] = score + below[j];
+        step = Step::match;
       }
     }
   }
   std::vector<std::optional<std::size_t>> matches(rows);
   for (std::size_t i = 0, j = 0; i < rows;) {
-    switch (steps[i][j]) {
+    switch (steps[i * (columns + 1U) + j]) {
       case Step::next_suggestion_line: ++j; break;
       case Step::match: matches[i] = j; ++i; break;
       case Step::skip_draft_line: ++i; break;
@@ -162,26 +229,39 @@ std::vector<std::optional<std::size_t>> align(const std::vector<Features>& draft
   return matches;
 }
 
+/// Draft lines [first, end).
+struct LineRange {
+  std::size_t first{0};
+  std::size_t end{0};
+
+  [[nodiscard]] bool empty() const { return first == end; }
+};
+
+/// For each draft line, the first suggestion line matched by it or a later one,
+/// or `none` if there is none. The extra last element is always `none`.
+std::vector<std::size_t> following_matches(const std::vector<std::optional<std::size_t>>& matches,
+                                           const std::size_t none) {
+  std::vector following(matches.size() + 1U, none);
+  for (auto i = matches.size(); i-- > 0U;) following[i] = matches[i].value_or(following[i + 1U]);
+  return following;
+}
+
 /// List the draft lines that may show the same writing as each suggestion line.
 /// An unmatched draft line, often half of a stacked fraction, counts for every
 /// suggestion line between its matched neighbors, so it cannot cause a flag.
-std::vector<std::vector<std::size_t>> find_evidence(const std::vector<Features>& draft,
-                                                    const std::vector<Features>& suggestion) {
-  std::vector<std::vector<std::size_t>> evidence(suggestion.size());
-  if (suggestion.empty()) return evidence;
-  const auto matches = align(draft, suggestion);
+/// Matches are in reading order, so these draft lines are always consecutive.
+std::vector<LineRange> find_evidence(const std::vector<std::optional<std::size_t>>& matches,
+                                     const std::size_t suggestion_lines) {
+  std::vector<LineRange> evidence(suggestion_lines);
+  if (suggestion_lines == 0U) return evidence;
+  const auto following = following_matches(matches, suggestion_lines - 1U);
   std::size_t previous = 0;
   for (std::size_t i = 0; i < matches.size(); ++i) {
-    auto last = suggestion.size() - 1U;
-    for (auto next = i; next < matches.size(); ++next) {
-      if (matches[next]) {
-        last = *matches[next];
-        break;
-      }
-    }
-    const auto first = matches[i] ? *matches[i] : previous;
-    for (auto line = first; line <= last; ++line) evidence[line].push_back(i);
     if (matches[i]) previous = *matches[i];
+    for (auto line = previous; line <= following[i]; ++line) {
+      if (evidence[line].empty()) evidence[line].first = i;
+      evidence[line].end = i + 1U;
+    }
   }
   return evidence;
 }
@@ -218,9 +298,53 @@ int count_digit(const Characters& line, const std::string& digit) {
   return static_cast<int>(count);
 }
 
+/// How often each digit and comparison sign occurs in a range of draft lines.
+/// Running totals answer this without rereading the lines, which matters when
+/// many suggestion lines share a long stretch of unmatched OCR text.
+class DraftCounts {
+ public:
+  explicit DraftCounts(const std::vector<Characters>& lines) : totals_(1U) {
+    for (const auto& line : lines) {
+      auto total = totals_.back();
+      for (std::size_t digit = 0; digit < digits; ++digit) {
+        total[digit] += count_digit(line, std::string(1U, static_cast<char>('0' + digit)));
+      }
+      for (std::size_t sign = 0; sign < comparison_signs.size(); ++sign) {
+        total[digits + sign] += static_cast<int>(std::ranges::count(line, comparison_signs[sign]));
+      }
+      totals_.push_back(total);
+    }
+  }
+
+  [[nodiscard]] int digit(const std::string& character, const LineRange& lines) const {
+    return count(static_cast<std::size_t>(character[0] - '0'), lines);
+  }
+
+  [[nodiscard]] int sign(const std::string& character, const LineRange& lines) const {
+    const auto index = std::ranges::find(comparison_signs, character) - comparison_signs.begin();
+    return count(digits + static_cast<std::size_t>(index), lines);
+  }
+
+  [[nodiscard]] bool has_any_sign(const LineRange& lines) const {
+    return std::ranges::any_of(comparison_signs, [&](const auto sign_text) {
+      return sign(std::string(sign_text), lines) > 0;
+    });
+  }
+
+ private:
+  static constexpr std::size_t digits = 10;
+
+  [[nodiscard]] int count(const std::size_t index, const LineRange& lines) const {
+    return totals_[lines.end][index] - totals_[lines.first][index];
+  }
+
+  /// totals_[i] counts the lines before i: ten digits, then the signs.
+  std::vector<std::array<int, digits + comparison_signs.size()>> totals_;
+};
+
 /// List the digits and signs in `line` that its draft lines do not account for.
-std::vector<std::string> unmatched_characters(const Characters& line,
-                                              const std::vector<const Characters*>& evidence) {
+std::vector<std::string> unmatched_characters(const Characters& line, const DraftCounts& draft,
+                                              const LineRange& evidence) {
   std::map<std::string, int> digits;
   std::vector<std::string> signs;
   for (const auto& character : line) {
@@ -233,21 +357,12 @@ std::vector<std::string> unmatched_characters(const Characters& line,
   }
   std::vector<std::string> unmatched;
   for (const auto& [digit, needed] : digits) {
-    int found = 0;
-    for (const auto* draft_line : evidence) found += count_digit(*draft_line, digit);
-    if (found < needed) unmatched.push_back(digit);
+    if (draft.digit(digit, evidence) < needed) unmatched.push_back(digit);
   }
   // OCR often loses a sign completely. Only a different one is a disagreement.
-  const auto draft_has = [&](const auto& matches) {
-    return std::ranges::any_of(evidence, [&](const auto* draft_line) {
-      return std::ranges::any_of(*draft_line, matches);
-    });
-  };
-  if (draft_has(is_comparison)) {
+  if (draft.has_any_sign(evidence)) {
     for (const auto& sign : signs) {
-      if (!draft_has([&](const auto& character) { return character == sign; })) {
-        unmatched.push_back(sign);
-      }
+      if (draft.sign(sign, evidence) == 0) unmatched.push_back(sign);
     }
   }
   return unmatched;
@@ -357,35 +472,47 @@ double reading_cost(const Characters& written, const Characters& read) {
 
 /// A suggestion line placed on what OCR read there, so that a part of the line
 /// can be compared with the part of the OCR text it corresponds to.
+///
+/// Costs need only two rows at a time. Tracing the reading back needs one step,
+/// a byte, for each pair of characters, so callers must check `comparison_work`
+/// against a budget first.
 class Reading {
  public:
   Reading(Comparable written, Characters read) : written_(std::move(written)), read_(std::move(read)) {
+    enum class Step : std::uint8_t { substitute, omit, add };
     const auto rows = written_.characters.size();
     const auto columns = read_.size();
-    // cost[i][j]: cheapest reading of the first i written characters that ends
-    // at read character j, as in reading_cost.
-    std::vector cost(rows + 1U, std::vector<double>(columns + 1U, 0.0));
-    for (std::size_t i = 1; i <= rows; ++i) {
-      const auto& character = written_.characters[i - 1U];
-      cost[i][0] = cost[i - 1U][0] + omission_cost(character);
+    const auto width = columns + 1U;
+    // current[j]: cheapest reading of the first i written characters that ends
+    // at read character j, as in reading_cost. steps has the last step of each;
+    // the first row, before any written character, needs none.
+    std::vector previous(width, 0.0);
+    std::vector current(width, 0.0);
+    std::vector<Step> steps(rows * width, Step::omit);
+    for (std::size_t i = 0; i < rows; ++i) {
+      const auto& character = written_.characters[i];
+      const auto omission = omission_cost(character);
+      current[0] = previous[0] + omission;
       for (std::size_t j = 1; j <= columns; ++j) {
-        cost[i][j] = std::min({cost[i - 1U][j - 1U] + substitution_cost(character, read_[j - 1U]),
-                               cost[i - 1U][j] + omission_cost(character),
-                               cost[i][j - 1U] + addition_cost(read_[j - 1U])});
+        const auto substituted = previous[j - 1U] + substitution_cost(character, read_[j - 1U]);
+        const auto omitted = previous[j] + omission;
+        const auto added = current[j - 1U] + addition_cost(read_[j - 1U]);
+        current[j] = std::min({substituted, omitted, added});
+        // All costs are multiples of a quarter, so they compare exactly.
+        steps[i * width + j] = substituted <= current[j] ? Step::substitute
+                               : omitted <= current[j]   ? Step::omit
+                                                         : Step::add;
       }
+      std::swap(previous, current);
     }
     // Trace the cheapest reading back, noting where each written character landed.
     positions_.resize(rows);
-    auto j = static_cast<std::size_t>(std::ranges::min_element(cost[rows]) - cost[rows].begin());
-    const auto equal = [](const double left, const double right) { return std::abs(left - right) < 1e-9; };
+    auto j = static_cast<std::size_t>(std::ranges::min_element(previous) - previous.begin());
     for (auto i = rows; i > 0U;) {
-      const auto& character = written_.characters[i - 1U];
-      if (j > 0U && equal(cost[i][j], cost[i - 1U][j - 1U] + substitution_cost(character, read_[j - 1U]))) {
-        positions_[--i] = --j;
-      } else if (equal(cost[i][j], cost[i - 1U][j] + omission_cost(character))) {
-        positions_[--i] = j;
-      } else {
-        --j;
+      switch (steps[(i - 1U) * width + j]) {
+        case Step::substitute: positions_[--i] = --j; break;
+        case Step::omit: positions_[--i] = j; break;
+        case Step::add: --j; break;
       }
     }
   }
@@ -517,8 +644,10 @@ constexpr double swap_margin = 0.5;
 
 /// List pairs such as `A_2|A_1` that OCR read in the other order. Each group is
 /// compared only with the OCR text the line's reading places it on, because a
-/// similar group elsewhere on the line says nothing about this one.
-std::vector<std::string> swapped_symbols(const std::string& line, const Reading& reading) {
+/// similar group elsewhere on the line says nothing about this one. Returns
+/// nothing if the budget runs out.
+std::optional<std::vector<std::string>> swapped_symbols(const std::string& line, const Reading& reading,
+                                                        WorkBudget& budget) {
   std::vector<std::string> swapped;
   const auto whole_line = joined(comparable(line).characters);
   for (const auto& [begin, end] : math_spans(line)) {
@@ -530,6 +659,8 @@ std::vector<std::string> swapped_symbols(const std::string& line, const Reading&
       const auto second_text = line.substr(second.begin, second.end - second.begin);
       const auto between = line.substr(first.end, second.begin - first.end);
       if (first_text == second_text || !is_ordered_separator(between)) continue;
+      // Each pair reads the whole line a few times to build the other order.
+      if (!budget.spend(line.size())) return std::nullopt;
       const auto group = enclosing_group(line, first, second);
       const auto exchanged = line.substr(group.begin, first.begin - group.begin) + second_text + between +
                              first_text + line.substr(second.end, group.end - second.end);
@@ -538,6 +669,7 @@ std::vector<std::string> swapped_symbols(const std::string& line, const Reading&
       if (whole_line.find(joined(alternative)) != std::string::npos) continue;
       const auto read = reading.read_at(group.begin, group.end);
       if (read.empty()) continue;
+      if (!budget.spend(2U * comparison_work(alternative.size(), read.size()))) return std::nullopt;
       const auto difference = reading_cost(reading.written(group.begin, group.end), read) -
                               reading_cost(alternative, read);
       if (difference >= swap_margin) swapped.push_back(line.substr(first.begin, second.end - first.begin));
@@ -560,7 +692,9 @@ constexpr double unread_word_cost = 0.6;
 std::vector<Span> prose_words(const std::string_view line) {
   const auto spans = math_spans(line);
   const auto in_math = [&](const std::size_t at) {
-    return std::ranges::any_of(spans, [&](const auto& span) { return at >= span.first && at < span.second; });
+    // Spans are in order, so only the first one that ends after `at` can hold it.
+    const auto span = std::ranges::upper_bound(spans, at, {}, [](const auto& item) { return item.second; });
+    return span != spans.end() && at >= span->first;
   };
   const auto joins_word = [&](const std::size_t at) {
     return at < line.size() && (is_ascii_letter(line[at]) || (line[at] >= '0' && line[at] <= '9') ||
@@ -581,13 +715,16 @@ std::vector<Span> prose_words(const std::string_view line) {
   return words;
 }
 
-/// List the prose words that OCR read nothing like where they belong.
-std::vector<std::string> unread_words(const std::string& line, const Reading& reading) {
+/// List the prose words that OCR read nothing like where they belong. Returns
+/// nothing if the budget runs out.
+std::optional<std::vector<std::string>> unread_words(const std::string& line, const Reading& reading,
+                                                     WorkBudget& budget) {
   std::vector<std::string> words;
   for (const auto& [begin, end] : prose_words(line)) {
     const auto word = line.substr(begin, end - begin);
     const auto read = reading.read_at(begin, end);
     if (read.empty()) continue;
+    if (!budget.spend(comparison_work(word.size(), read.size()))) return std::nullopt;
     const auto cost = reading_cost(reading.written(begin, end), read) / static_cast<double>(word.size());
     if (cost > unread_word_cost && std::ranges::find(words, word) == words.end()) words.push_back(word);
   }
@@ -625,16 +762,141 @@ constexpr double found_word_cost = 0.35;
 /// Suggestion lines searched before and after where an OCR line belongs.
 constexpr std::size_t missing_line_reach = 1;
 
-/// Whether the suggestion text where an OCR line belongs has almost none of
-/// its words, meaning the model probably left the line out.
-bool is_missing(const Characters& draft_line, const Characters& suggestion) {
-  const auto words = words_in(draft_line);
-  if (words.size() < fewest_words_in_missing_line) return false;
+/// Whether the suggestion text where an OCR line belongs has almost none of the
+/// line's words, meaning the model probably left the line out.
+bool is_missing(const std::vector<Characters>& words, const Characters& suggestion) {
   const auto found = std::ranges::count_if(words, [&](const auto& word) {
     return reading_cost(word, suggestion) <= found_word_cost * static_cast<double>(word.size());
   });
   // Allow one word in three to match by chance.
   return static_cast<std::size_t>(found) * 3U < words.size();
+}
+
+// --- Checking a page -----------------------------------------------------------
+
+/// One text of a page, prepared for every check.
+struct PreparedText {
+  explicit PreparedText(std::vector<std::string> text_lines) : lines(std::move(text_lines)), lengths(1U) {
+    for (const auto& line : lines) {
+      characters.push_back(visible_characters(line));
+      features.push_back(features_of(characters.back()));
+      comparables.push_back(comparable(line));
+      lengths.push_back(lengths.back() + comparables.back().characters.size());
+    }
+  }
+
+  /// Number of comparable characters in a range of lines.
+  [[nodiscard]] std::size_t length(const LineRange& range) const {
+    return lengths[range.end] - lengths[range.first];
+  }
+
+  /// The comparable characters in a range of lines.
+  [[nodiscard]] Characters text(const LineRange& range) const {
+    Characters result;
+    result.reserve(length(range));
+    for (auto line = range.first; line < range.end; ++line) {
+      std::ranges::copy(comparables[line].characters, std::back_inserter(result));
+    }
+    return result;
+  }
+
+  std::vector<std::string> lines;
+  std::vector<Characters> characters;
+  std::vector<Features> features;
+  std::vector<Comparable> comparables;
+  std::vector<std::size_t> lengths;  ///< Comparable characters before each line.
+};
+
+/// Check the order of symbols and the words on every suggestion line, noting
+/// lines whose checks do not fit the page's budget.
+void check_readings(const PreparedText& draft, const PreparedText& suggestion,
+                    const std::vector<LineRange>& evidence, SuggestionCheck& check) {
+  std::vector<LineRange> nearby(evidence.size());
+  std::vector<std::size_t> work(evidence.size());
+  for (std::size_t line = 0; line < evidence.size(); ++line) {
+    if (evidence[line].empty()) continue;
+    // Line alignment is rough, so the reading may also use nearby OCR lines.
+    nearby[line] = {.first = evidence[line].first - std::min(evidence[line].first, word_reach),
+                    .end = std::min(evidence[line].end + word_reach, draft.lines.size())};
+    work[line] = comparison_work(suggestion.comparables[line].characters.size(), draft.length(nearby[line]));
+  }
+  WorkBudget budget(character_matching_work);
+  for (const auto line : cheapest_first(work)) {
+    if (nearby[line].empty() || suggestion.comparables[line].characters.empty()) continue;
+    if (budget.spend(work[line])) {
+      const Reading reading(suggestion.comparables[line], draft.text(nearby[line]));
+      auto swapped = swapped_symbols(suggestion.lines[line], reading, budget);
+      auto words = unread_words(suggestion.lines[line], reading, budget);
+      const bool finished = swapped && words;
+      if (swapped) check.flags[line].swapped = std::move(*swapped);
+      if (words) check.flags[line].words = std::move(*words);
+      if (finished) continue;
+    }
+    check.unchecked.lines.push_back(line + 1U);
+  }
+  std::ranges::sort(check.unchecked.lines);
+}
+
+/// Report each OCR line the suggestion lacks after the suggestion line that the
+/// OCR line before it matched, counting lines that do not fit the page's budget.
+void find_missing_lines(const PreparedText& draft, const PreparedText& suggestion,
+                        const std::vector<std::optional<std::size_t>>& matches, SuggestionCheck& check) {
+  if (suggestion.lines.empty()) return;
+  const auto last_line = suggestion.lines.size() - 1U;
+  const auto following = following_matches(matches, last_line);
+  const auto count = draft.lines.size();
+  std::vector<std::vector<Characters>> words(count);
+  std::vector<std::size_t> places(count);
+  std::vector<LineRange> around(count);
+  std::vector<std::size_t> work(count);
+  std::size_t place = 0;
+  for (std::size_t index = 0; index < count; ++index) {
+    if (matches[index]) place = *matches[index];
+    places[index] = place;
+    words[index] = words_in(draft.characters[index]);
+    // Look for its words from the line before to the line after its neighbors'.
+    around[index] = {.first = place - std::min(place, missing_line_reach),
+                     .end = std::min(std::max(following[index + 1U], place) + missing_line_reach, last_line) + 1U};
+    std::size_t letters = 0;
+    for (const auto& word : words[index]) letters += word.size();
+    work[index] = comparison_work(letters, suggestion.length(around[index]));
+  }
+  WorkBudget budget(character_matching_work);
+  std::vector<bool> missing(count);
+  for (const auto index : cheapest_first(work)) {
+    if (words[index].size() < fewest_words_in_missing_line) continue;
+    if (budget.spend(work[index])) {
+      missing[index] = is_missing(words[index], suggestion.text(around[index]));
+    } else {
+      ++check.unchecked.draft_lines;
+    }
+  }
+  for (std::size_t index = 0; index < count; ++index) {
+    if (missing[index]) check.flags[places[index]].missing.push_back(draft.lines[index]);
+  }
+}
+
+/// Copy draft lines to show with a flag, cutting very long text off with "…".
+/// `page_left` is what the page's flags may still show.
+std::vector<std::string> shown_draft(const std::vector<std::string>& lines, const LineRange& range,
+                                     std::size_t& page_left) {
+  std::vector<std::string> shown;
+  const auto allowed = std::min(longest_shown_draft, page_left);
+  auto left = allowed;
+  for (auto index = range.first; index < range.end; ++index) {
+    const auto& line = lines[index];
+    if (line.size() > left) {
+      auto end = left;
+      while (end > 0U && (static_cast<unsigned char>(line[end]) & 0xC0U) == 0x80U) --end;
+      shown.push_back(line.substr(0U, end) + "…");
+      left -= end;
+      break;
+    }
+    shown.push_back(line);
+    left -= line.size();
+  }
+  page_left -= allowed - left;
+  return shown;
 }
 
 std::string escape_html(const std::string_view text) {
@@ -683,75 +945,43 @@ lines are not detected.</p>
 
 }  // namespace
 
-std::vector<SuggestionFlag> check_suggestion(const std::string_view draft,
-                                             const std::string_view suggestion) {
-  const auto prepare = [](const std::vector<std::string>& lines) {
-    std::pair<std::vector<Characters>, std::vector<Features>> prepared;
-    for (const auto& line : lines) {
-      prepared.first.push_back(visible_characters(line));
-      prepared.second.push_back(features_of(prepared.first.back()));
-    }
-    return prepared;
-  };
+SuggestionCheck check_suggestion(const std::string_view draft, const std::string_view suggestion) {
+  SuggestionCheck check;
+  if (std::max(draft.size(), suggestion.size()) > longest_text_bytes) {
+    check.unchecked.page = true;
+    return check;
+  }
   auto draft_lines = split_lines(draft);
   std::erase_if(draft_lines, [](const auto& line) {
     return line.find_first_not_of(" \t") == std::string::npos;
   });
-  const auto [draft_characters, draft_features] = prepare(draft_lines);
-  const auto suggestion_lines = split_lines(suggestion);
-  const auto [characters, features] = prepare(suggestion_lines);
-  const auto evidence = find_evidence(draft_features, features);
-
-  std::vector<SuggestionFlag> flags(characters.size());
-  for (std::size_t line = 0; line < characters.size(); ++line) {
-    auto& flag = flags[line];
-    flag.line = line + 1U;
-    std::vector<const Characters*> read_there;
-    for (const auto index : evidence[line]) {
-      read_there.push_back(&draft_characters[index]);
-      flag.draft_lines.push_back(draft_lines[index]);
-    }
-    flag.unmatched = unmatched_characters(characters[line], read_there);
-    if (evidence[line].empty()) continue;
-    // Line alignment is rough, so the reading may also use nearby OCR lines.
-    const auto first = evidence[line].front() - std::min(evidence[line].front(), word_reach);
-    const auto last = std::min(evidence[line].back() + word_reach, draft_lines.size() - 1U);
-    Characters nearby;
-    for (auto index = first; index <= last; ++index) {
-      std::ranges::copy(comparable(draft_lines[index]).characters, std::back_inserter(nearby));
-    }
-    const Reading reading(comparable(suggestion_lines[line]), std::move(nearby));
-    flag.swapped = swapped_symbols(suggestion_lines[line], reading);
-    flag.words = unread_words(suggestion_lines[line], reading);
+  const PreparedText read(std::move(draft_lines));
+  const PreparedText written(split_lines(suggestion));
+  const auto matches = align(read.features, written.features);
+  if (!matches) {
+    check.unchecked.page = true;
+    return check;
   }
+  const auto evidence = find_evidence(*matches, written.lines.size());
 
-  // An OCR line the suggestion lacks is reported after the suggestion line
-  // that the OCR line before it matched.
-  const auto matches = align(draft_features, features);
-  std::size_t place = 0;
-  for (std::size_t index = 0; index < draft_lines.size() && !characters.empty(); ++index) {
-    if (matches[index]) place = *matches[index];
-    // Look for its words from the line before to the line after its neighbors'.
-    auto next = characters.size() - 1U;
-    for (auto later = index + 1U; later < matches.size(); ++later) {
-      if (matches[later]) {
-        next = *matches[later];
-        break;
-      }
-    }
-    Characters around;
-    const auto from = place - std::min(place, missing_line_reach);
-    const auto to = std::min(std::max(next, place) + missing_line_reach, characters.size() - 1U);
-    for (auto line = from; line <= to; ++line) {
-      std::ranges::copy(comparable(suggestion_lines[line]).characters, std::back_inserter(around));
-    }
-    if (is_missing(draft_characters[index], around)) flags[place].missing.push_back(draft_lines[index]);
+  // Digits and signs are only counted, so they are checked on every line.
+  const DraftCounts counts(read.characters);
+  check.flags.resize(written.lines.size());
+  for (std::size_t line = 0; line < written.lines.size(); ++line) {
+    check.flags[line].line = line + 1U;
+    check.flags[line].unmatched = unmatched_characters(written.characters[line], counts, evidence[line]);
   }
+  check_readings(read, written, evidence, check);
+  find_missing_lines(read, written, *matches, check);
 
-  std::erase_if(flags, [](const SuggestionFlag& flag) {
+  std::erase_if(check.flags, [](const SuggestionFlag& flag) {
     return flag.unmatched.empty() && flag.swapped.empty() && flag.words.empty() && flag.missing.empty();
   });
-  return flags;
+  auto page_left = longest_shown_draft_on_page;
+  for (auto& flag : check.flags) {
+    flag.draft_lines = shown_draft(read.lines, evidence[flag.line - 1U], page_left);
+  }
+  return check;
 }
 
 bool has_readable_text(const std::string_view suggestion) {
@@ -778,16 +1008,33 @@ std::string render_suggestion_review(const std::vector<SuggestionReviewPage>& pa
               "If the page has writing, type it into the draft file.";
     } else if (page.draft_is_blank) {
       html << "OCR read nothing on this page, so there is nothing to compare with. Check every line.";
+    } else if (page.unchecked.page) {
+      html << "This page has too much text to compare with OCR, so nothing is highlighted. "
+              "Check every line.";
     } else {
       html << page.flags.size() << " line(s) to check first.";
+      if (!page.unchecked.lines.empty()) {
+        html << " On " << page.unchecked.lines.size()
+             << " line(s), marked below, only numbers and comparison signs were compared, "
+                "because the page has too much text.";
+      }
+      if (page.unchecked.draft_lines != 0U) {
+        html << " " << page.unchecked.draft_lines
+             << " OCR line(s) were not looked for in the suggestion, because the page has too much "
+                "text. Check that nothing is missing.";
+      }
     }
     html << "</p>\n<img src=\"" << escape_html(page.image_file) << "\" alt=\"Page "
          << page.page_number << "\">\n<ol>\n";
     const auto lines = split_lines(page.suggestion);
     for (std::size_t index = 0; index < lines.size(); ++index) {
       const auto flag = std::ranges::find(page.flags, index + 1U, &SuggestionFlag::line);
+      const std::string_view limited =
+          std::ranges::binary_search(page.unchecked.lines, index + 1U)
+              ? "<span class=\"why\">Too much text: order and words were not compared.</span>"
+              : "";
       if (flag == page.flags.end()) {
-        html << "<li>" << escape_html(lines[index]) << "</li>\n";
+        html << "<li>" << escape_html(lines[index]) << limited << "</li>\n";
         continue;
       }
       html << "<li class=\"flag\">" << escape_html(lines[index]);
@@ -812,7 +1059,7 @@ std::string render_suggestion_review(const std::vector<SuggestionReviewPage>& pa
         html << "</span>";
       }
       reason("Missing after this line? OCR read:", flag->missing, " / ");
-      html << "</li>\n";
+      html << limited << "</li>\n";
     }
     html << "</ol>\n</section>\n";
   }
