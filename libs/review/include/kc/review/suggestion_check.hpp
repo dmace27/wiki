@@ -27,6 +27,11 @@ struct SuggestionFlag {
 [[nodiscard]] std::vector<SuggestionFlag> check_suggestion(std::string_view draft,
                                                            std::string_view suggestion);
 
+/// Whether a suggestion has any text besides `[illegible]` markers, which the
+/// model writes where it could read nothing. Without any, there is nothing to
+/// accept as the page's reviewed text.
+[[nodiscard]] bool has_readable_text(std::string_view suggestion);
+
 /// One page of the side-by-side review document.
 struct SuggestionReviewPage {
   std::uint32_t page_number{1};

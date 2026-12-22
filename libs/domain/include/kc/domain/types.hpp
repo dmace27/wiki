@@ -38,7 +38,9 @@ using Timestamp = std::string;
 using Sha256 = std::string;
 
 enum class SourceKind { pdf, markdown, text };
-enum class TextStatus { native, ocr_unreviewed, reviewed, failed };
+/// `failed` means text may be missing. `blank` means the page has nothing on it,
+/// so it needs no review and cannot be evidence.
+enum class TextStatus { native, ocr_unreviewed, reviewed, failed, blank };
 enum class ExtractionMethod { unknown, native, ocr };
 enum class ExtractionStatus { running, completed, failed };
 enum class ModelRunStatus { completed, invalid_response, failed };

@@ -17,7 +17,7 @@ Every command accepts:
 | --- | --- | --- |
 | `kc init` | `--vault PATH` | Create config, state directory, database, and initial migration. |
 | `kc doctor` | none | Check config, writable paths, SQLite and schema version, Poppler, OCR engines, the configured local model, and pending recovery. |
-| `kc status` | none | List each source and ID with its ready, pending-review, and failed page counts, then open proposals, articles, and pending recovery. |
+| `kc status` | none | List each source and ID with its ready, pending-review, failed, and blank page counts, then open proposals, articles, and pending recovery. |
 | `kc import` | `FILE... [--source SOURCE_ID] [--handwritten]` | Create new logical sources, or explicitly revise one source with exactly one file; retain immutable bytes. |
 | `kc extract` | `SOURCE_ID [--force] [--require-review \| --review-page N ...] [--ocr-all \| --ocr-page N ...]` | Extract PDF pages with optional page-level review and OCR overrides. |
 | `kc review extraction` | `SOURCE_ID [--page N] [--text TEXT \| --text-file PATH \| --accept \| --draft-out PATH] [--preview] [--expect-text-sha256 SHA256] [--open-image]` | Inspect current image/text/status; export a draft, preview a correction's diff, accept unchanged, or correct text. Cited corrections retain old identities. Every option except listing requires `--page`. |
@@ -108,7 +108,8 @@ activation, shared files, and complete batch examples.
 `kc status` is read-only and never runs recovery. For each active source it
 reports the latest version only: the current page identities of that version,
 counted as `ready` (compile may cite them), `pending_review` (the same rule
-compile uses, so flagged native pages count), and `failed`. A new revision with
+compile uses, so flagged native pages count), `failed`, and `blank` (nothing on
+the page, so nothing to do). A new revision with
 no extraction shows `extraction_status: null` and zero pages. Human output
 prints the next command for sources that need extraction or review, and for
 each pending (`kc proposal show`) or approved (`kc apply`) proposal. JSON
@@ -179,13 +180,15 @@ the reviewer inspected; a changed draft fails with exit 3 (`invalid_state`).
 `page_number` and `outcome`: `corrected`, `accepted`, `suggestion_accepted`,
 `already_reviewed`, `unedited`, or `failed` (with `error`). A page number in
 `--accept-suggestions` without a suggestion fails with exit 2 before any page
-is submitted. If any page fails, top-level `ok` is
+is submitted. A suggestion that is only `[illegible]` fails for its page with
+exit 2. If any page fails, top-level `ok` is
 false with code `batch_incomplete`, other pages stay submitted, and the exit
 code is the highest per-page code. Unedited pages are not a failure.
 
 `--suggest-dir` reports progress on stderr. JSON `result` has the `model` and
 `pages`, each with an `outcome`: `suggested`, `already_suggested`, `not_needed`,
-`not_attempted`, or `failed` (with an `error` message). `review_path` is the
+`blank`, `not_attempted`, or `failed` (with an `error` message). A `blank` page
+has nothing on it, so the model is not asked and the exit code is unaffected. `review_path` is the
 side-by-side document, or null when no page has a suggestion. Each page with a
 suggestion has `flags`: a one-based `line` of the suggestion and the `unmatched`
 digits or comparison signs that the OCR draft lacks there. Flags are hints and
@@ -204,6 +207,8 @@ continues to require review.
 Repeat `--ocr-page N` or use `--ocr-all` to bypass the embedded layer on the
 selected physical pages. The configured local provider runs on the retained
 render's source image. A failed attempt keeps the image and failed page state.
+If OCR finds no text and the image shows only its background, the page's
+`text_status` is `blank`, which is not a failure and needs no review.
 Extraction JSON includes the persisted `force_ocr` override on successful runs.
 
 Run `kc init` to upgrade an existing project, then add `--force` to apply the

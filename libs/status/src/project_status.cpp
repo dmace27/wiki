@@ -27,6 +27,7 @@ domain::TextStatus parse_text_status(const std::string_view value) {
   if (value == "ocr_unreviewed") return domain::TextStatus::ocr_unreviewed;
   if (value == "reviewed") return domain::TextStatus::reviewed;
   if (value == "failed") return domain::TextStatus::failed;
+  if (value == "blank") return domain::TextStatus::blank;
   throw StatusError(StatusErrorKind::state_error,
                     "unknown page text status in state: " + std::string(value));
 }
@@ -53,6 +54,8 @@ void count_pages(sqlite3* connection, SourceSummary& source) {
     const auto text_status = parse_text_status(pages.text(0));
     if (text_status == domain::TextStatus::failed) {
       ++source.failed_pages;
+    } else if (text_status == domain::TextStatus::blank) {
+      ++source.blank_pages;
     } else if (domain::needs_extraction_review(text_status, pages.integer(1) != 0)) {
       ++source.pending_review_pages;
     } else {

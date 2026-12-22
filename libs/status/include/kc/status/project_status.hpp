@@ -40,10 +40,11 @@ struct SourceSummary {
   /// Status of the latest extraction run of the latest version, if any.
   std::optional<std::string> extraction_status;
   std::size_t page_count{0};
-  /// Pages compile may use: not failed and not waiting for review.
+  /// Pages compile may use: not failed, blank, or waiting for review.
   std::size_t ready_pages{0};
   std::size_t pending_review_pages{0};
   std::size_t failed_pages{0};
+  std::size_t blank_pages{0};
 };
 
 /// A proposal that still needs a decision (pending) or an apply (approved).

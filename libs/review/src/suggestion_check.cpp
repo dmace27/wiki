@@ -320,12 +320,29 @@ std::vector<SuggestionFlag> check_suggestion(const std::string_view draft,
   return flags;
 }
 
+bool has_readable_text(const std::string_view suggestion) {
+  constexpr std::string_view marker = "[illegible]";  // Requested by the transcription prompt.
+  for (std::size_t at = 0; at < suggestion.size();) {
+    if (suggestion.substr(at).starts_with(marker)) {
+      at += marker.size();
+    } else if (std::string_view(" \t\r\n").find(suggestion[at]) != std::string_view::npos) {
+      ++at;
+    } else {
+      return true;
+    }
+  }
+  return false;
+}
+
 std::string render_suggestion_review(const std::vector<SuggestionReviewPage>& pages) {
   std::ostringstream html;
   html << document_start;
   for (const auto& page : pages) {
     html << "<section>\n<h2>Page " << page.page_number << "</h2>\n<p>";
-    if (page.draft_is_blank) {
+    if (!has_readable_text(page.suggestion)) {
+      html << "The model could not read this page, so its suggestion cannot be accepted. "
+              "If the page has writing, type it into the draft file.";
+    } else if (page.draft_is_blank) {
       html << "OCR read nothing on this page, so there is nothing to compare with. Check every line.";
     } else {
       html << page.flags.size() << " line(s) to check first.";

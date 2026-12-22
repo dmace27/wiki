@@ -240,7 +240,8 @@ void from_json(const Json& document, ExtractedPage& value) {
       {{"native", TextStatus::native},
        {"ocr_unreviewed", TextStatus::ocr_unreviewed},
        {"reviewed", TextStatus::reviewed},
-       {"failed", TextStatus::failed}},
+       {"failed", TextStatus::failed},
+       {"blank", TextStatus::blank}},
       "/text_status");
   value.language = document.value("language", "en");
   value.extraction_method = parse_extraction_method(document.value("extraction_method", "unknown"));

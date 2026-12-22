@@ -5,6 +5,7 @@
 #include "kc/review/review_service.hpp"
 #include "kc/storage/database.hpp"
 #include "kc/storage/project_initializer.hpp"
+#include "../page_image_fixture.hpp"
 #include "../test_support.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -533,4 +534,81 @@ TEST_CASE("handwritten sources use only handwriting OCR and hold every page", "[
     CHECK(page.text_status != kc::domain::TextStatus::native);
   }
   CHECK(extractor.extract(source_id).reused);
+}
+
+namespace {
+
+/// Renders a dotted cover, a page with a drawing, and a typed page.
+class CoverPdfAdapter final : public kc::extraction::PdfAdapter {
+ public:
+  [[nodiscard]] std::string_view name() const noexcept override { return "cover-fixture"; }
+
+  [[nodiscard]] std::vector<kc::extraction::RenderedPage> render_pages(
+      const std::filesystem::path&, const std::filesystem::path& output_directory) override {
+    kc::test::PageImage cover(10U);
+    for (std::size_t y = 20; y < kc::test::PageImage::height; y += 90U) cover.fill(40U, y, 12U, 12U, 255U);
+    std::vector<kc::extraction::RenderedPage> pages;
+    for (const std::uint32_t number : {1U, 2U, 3U}) {
+      const auto path = output_directory / ("cover-" + std::to_string(number) + ".png");
+      (number == 2U ? kc::test::PageImage().fill(100U, 100U, 30U, 3U) : cover).save(path);
+      pages.push_back({number, path});
+    }
+    return pages;
+  }
+
+  [[nodiscard]] std::optional<std::string> extract_native_text(
+      const std::filesystem::path&, const std::uint32_t page_number,
+      const std::filesystem::path&) override {
+    if (page_number == 3U) return "Typed text on a decorated page";
+    return std::nullopt;
+  }
+};
+
+class NoTextOcrProvider final : public kc::extraction::OcrProvider {
+ public:
+  [[nodiscard]] std::string_view name() const noexcept override { return "no-text"; }
+  [[nodiscard]] kc::extraction::OcrResult recognize(const std::filesystem::path&) override {
+    return {.error_message = "found no text"};
+  }
+};
+
+}  // namespace
+
+TEST_CASE("a page with nothing on it is blank, not failed", "[blank-page]") {
+  using kc::domain::TextStatus;
+  kc::test::TemporaryDirectory temporary;
+  const auto root = temporary.path() / "project";
+  const auto initialized = kc::storage::initialize_project(init_options(root));
+  const auto pdf_path = temporary.path() / "notes.pdf";
+  write_file(pdf_path, "%PDF cover fixture");
+  kc::source_import::SourceImporter importer(root);
+  const auto source = importer.import_file(pdf_path).source.source_id;
+  kc::extraction::Extractor extractor(root, std::make_unique<CoverPdfAdapter>(),
+                                      std::make_unique<NoTextOcrProvider>());
+
+  // The drawing has no text either, but it must stay visible as a failure.
+  const auto result = extractor.extract(source);
+  REQUIRE(result.pages.size() == 3U);
+  CHECK(result.pages[0].text_status == TextStatus::blank);
+  CHECK(result.pages[1].text_status == TextStatus::failed);
+  CHECK(result.pages[2].text_status == TextStatus::native);
+  CHECK(result.failed_pages == 1U);
+  CHECK(result.ocr_error == "Page 2 (no-text): found no text");
+  const auto reused = extractor.extract(source);
+  CHECK(reused.reused);
+  CHECK(reused.pages[0].text_status == TextStatus::blank);
+  CHECK(reused.failed_pages == 1U);
+
+  // Once the drawing is transcribed, nothing about the cover needs work.
+  kc::review::ReviewService reviewer(root);
+  static_cast<void>(reviewer.correct_page_text(source, 2, "Drawing of a typed page\n"));
+  CHECK(reviewer.export_pending_pages(source, temporary.path() / "batch").pages.empty());
+  CHECK_THROWS_AS(reviewer.accept_page_text(source, 1), kc::review::ReviewError);
+  const auto evidence = kc::compiler::Compiler(root).select_evidence(
+      {.concept_title = "Typed page", .source_ids = {source}});
+  for (const auto& page : evidence) CHECK(page.page_number != 1U);
+
+  // A reviewer who does see something there can still transcribe it.
+  static_cast<void>(reviewer.correct_page_text(source, 1, "Notebook title\n"));
+  CHECK(reviewer.review_extraction(source).pages[0].text_status == TextStatus::reviewed);
 }

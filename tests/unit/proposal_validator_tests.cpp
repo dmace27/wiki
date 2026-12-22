@@ -111,6 +111,9 @@ TEST_CASE("model requests accept only usable extraction review states") {
 
   page.text_status = kc::domain::TextStatus::failed;
   CHECK_FALSE(validator.validate_request(request_for(page)));
+
+  page.text_status = kc::domain::TextStatus::blank;
+  CHECK_FALSE(validator.validate_request(request_for(page)));
 }
 
 TEST_CASE("citation offsets are UTF-8 byte offsets") {

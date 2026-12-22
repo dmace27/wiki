@@ -161,6 +161,7 @@ std::string_view to_string(const TextStatus value) {
     case TextStatus::ocr_unreviewed: return "ocr_unreviewed";
     case TextStatus::reviewed: return "reviewed";
     case TextStatus::failed: return "failed";
+    case TextStatus::blank: return "blank";
   }
   return "";
 }

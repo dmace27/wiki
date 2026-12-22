@@ -1,5 +1,6 @@
 #include "kc/extraction/extractor.hpp"
 
+#include "kc/extraction/blank_page.hpp"
 #include "kc/import/integrity.hpp"
 #include "kc/domain/path.hpp"
 
@@ -323,6 +324,8 @@ std::vector<domain::ExtractedPage> read_existing_pages(
       page.text_status = domain::TextStatus::reviewed;
     } else if (status == "failed") {
       page.text_status = domain::TextStatus::failed;
+    } else if (status == "blank") {
+      page.text_status = domain::TextStatus::blank;
     } else {
       throw ExtractionError(
           ExtractionErrorKind::state_error,
@@ -613,7 +616,7 @@ ExtractionResult Extractor::extract(
   static_cast<void>(read_config(project_root_));
   storage::Database database(checked_state_path(project_root_, config_));
   if (database.scalar_integer(
-          "SELECT COUNT(*) FROM schema_migrations WHERE version = 10") != 1) {
+          "SELECT COUNT(*) FROM schema_migrations WHERE version = 11") != 1) {
     throw ExtractionError(ExtractionErrorKind::invalid_project,
                           "project state needs a newer schema; run 'kc init' first");
   }
@@ -833,6 +836,11 @@ ExtractionResult Extractor::extract(
           } catch (const AdapterError&) {
             // Adapter exceptions can contain paths. Keep the failure local to
             // the page and retain its image for correction or retry.
+          }
+          // Finding no text is only a failure if the page has something on it.
+          if (page.text_status == domain::TextStatus::failed &&
+              is_blank_page(rendered.image_path)) {
+            page.text_status = domain::TextStatus::blank;
           }
           if (page.text_status == domain::TextStatus::failed && ocr_error.empty()) {
             ocr_error = "Page " + std::to_string(page.page_number) + " (" +

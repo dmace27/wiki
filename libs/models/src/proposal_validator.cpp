@@ -132,6 +132,9 @@ domain::ValidationResult ProposalValidator::validate_request(
                domain::TextStatus::failed) {
       add_issue(result, path + "/text_status",
                 "failed extraction cannot be used as model evidence");
+    } else if (request.pages[index].text_status == domain::TextStatus::blank) {
+      add_issue(result, path + "/text_status",
+                "a blank page cannot be used as model evidence");
     }
     if (!page_ids.insert(request.pages[index].page_id.value).second) {
       add_issue(result, path + "/page_id",

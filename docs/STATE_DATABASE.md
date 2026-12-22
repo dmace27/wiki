@@ -94,6 +94,11 @@ Migration `010_handwritten_sources.sql` adds `sources.handwritten`, default 0.
 It belongs to the source, so every later revision inherits it. Import and
 extraction require this migration.
 
+Migration `011_blank_pages.sql` allows the `source_pages.text_status` value
+`blank`. It rebuilds the table, as migration 006 did, and keeps every row and
+reference. Pages that already failed are not reclassified. Extraction requires
+this migration.
+
 ## Initial migration
 
 Save this as `migrations/001_initial.sql` when implementation begins.

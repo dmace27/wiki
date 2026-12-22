@@ -16,6 +16,13 @@ The extraction library implements MVP step 1B.
   OCR is stored as `failed` with empty text; it is never presented as native or
   reviewed text.
 
+- When OCR finds no text, `blank_page.cpp` checks the image. A page that shows
+  only one color, or a pattern repeating across the whole page (a decorated
+  cover, ruled lines, a grid), is stored as `blank`. That is not a failure. Any
+  other mark, such as a drawing, keeps the page `failed` so a reviewer sees it.
+  A photographed or scanned empty page usually has shadows or noise and also
+  stays `failed`.
+
 The native-text usability guard rejects whitespace and tiny PDF extraction
 artifacts. Text must contain at least four visible bytes and two substantive
 characters before the pipeline skips OCR. Successful nonblank OCR remains

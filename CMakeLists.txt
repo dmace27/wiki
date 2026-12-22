@@ -47,6 +47,7 @@ find_package(CLI11 CONFIG REQUIRED)
 find_package(CURL CONFIG REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
 find_package(nlohmann_json_schema_validator CONFIG REQUIRED)
+find_package(PNG REQUIRED)
 find_package(utf8proc CONFIG REQUIRED)
 find_package(yaml-cpp CONFIG REQUIRED)
 # The pinned sqlite3 port probes ICU for every static build, even without its

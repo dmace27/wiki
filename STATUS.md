@@ -19,7 +19,7 @@ What's left falls into three groups:
    history, but GitHub still has to clear its cached copies.
 2. **Trust in suggestions.** The model still changes what you wrote.
    `review.html` now highlights changed numbers, but not changed words or
-   letters, and a blank page gets `[illegible]` as its suggestion.
+   letters.
 3. **Article output.** `[1]`-style markers are now on almost every sentence,
    and nearly every punctuation mark is escaped.
 
@@ -77,17 +77,21 @@ Still open: changed words and letters, a wrong `1`, and missing lines are not
 highlighted. Prompt work, scored on the formula benchmark, could reduce the
 errors themselves; keep page 30 as a regression case.
 
-**3. Handle blank pages.** This is the previous report's item 2, and it got
-worse:
+**3. Handle blank pages. Done after this report's test run.** Pages now have a
+`blank` status. When OCR finds no text and the image shows only a background,
+extraction exits 0 and the page needs no review. The Goodnotes cover turned out
+to be a repeating dot pattern, not an empty page, so "background" means one
+color or a pattern that repeats exactly across the page. A page with any other
+mark still fails. On the full PDF the cover is `blank`, the other 58 pages are
+pending review, and none failed.
 
-- the cover still makes every extraction exit 4;
-- `kc status` still says "last extraction failed";
-- the cover now gets an `[illegible]` suggestion that can be accepted as
-  reviewed text.
+Blank pages are not sent to the model, and a suggestion that is only
+`[illegible]` can't be accepted. `dev` and `sanitized` each pass 203/203. The
+formula benchmark wasn't rerun, because recognition didn't change.
 
-Add a `blank` page status. Don't ask the model about pages with an empty
-draft unless the image has ink. Refuse to accept a suggestion that is only
-`[illegible]`.
+Run `kc init` once in each existing project to add the status. A cover that
+already failed keeps that status until `kc extract --force`, which also resets
+reviewed pages, so leave it as is in a project you have already reviewed.
 
 **4. Strip `[N]` evidence markers from articles.** This is now the most
 visible defect in every article. This run had 16 of them, on almost every
@@ -148,11 +152,11 @@ mkdir ~/kc-notes && cd ~/kc-notes && $KC init --vault vault
 $KC doctor                                   # all checks should say ok
 ollama pull qwen3.8:27b                      # suggestion model; doctor doesn't check it
 $KC import --handwritten "My Notes.pdf"      # typed PDFs/.md/.txt: no flag
-$KC extract SRC_ID                           # exit 4 can just be a blank page
+$KC extract SRC_ID                           # exit 4: some pages have marks but no text
 $KC review extraction SRC_ID --export-dir my-notes-review
 $KC review extraction SRC_ID --suggest-dir my-notes-review   # about 22-27 s a page
 # Open my-notes-review/review.html. Check highlighted lines first, then the rest.
-# Don't accept a blank page's "[illegible]". Edit page-NNNN.txt for the rest.
+# Edit page-NNNN.txt for pages whose suggestion is wrong.
 $KC review extraction SRC_ID --submit-dir my-notes-review --accept-suggestions 2,3
 $KC compile --concept "Topic" --source SRC_ID
 $KC proposal show PRP_ID                     # then the approve command it prints

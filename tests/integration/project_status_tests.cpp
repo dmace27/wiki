@@ -123,6 +123,7 @@ TEST_CASE("status counts review state from current pages of the latest version o
     insert_page(database, version, 3, "native", true, true);
     insert_page(database, version, 4, "failed", false, true);
     insert_page(database, version, 5, "reviewed", true, true);
+    insert_page(database, version, 6, "blank", true, true);
     // A superseded identity is history and must not be counted.
     insert_page(database, version, 2, "failed", false, false);
   }
@@ -132,10 +133,11 @@ TEST_CASE("status counts review state from current pages of the latest version o
   auto source = status.sources.front();
   CHECK(source.source_id == imported.source.source_id);
   CHECK(source.extraction_status == "completed");
-  CHECK(source.page_count == 5U);
+  CHECK(source.page_count == 6U);
   CHECK(source.ready_pages == 2U);
   CHECK(source.pending_review_pages == 2U);
   CHECK(source.failed_pages == 1U);
+  CHECK(source.blank_pages == 1U);
 
   // A new revision has no extraction yet; the old version's pages no longer count.
   write_file(notes, "A Markov chain is memoryless.\n");

@@ -62,6 +62,8 @@ The optional `extraction_method` records the original extraction as `native`,
 the text. The optional `require_review` records the explicit policy for
 re-extraction of the same source version. A native page with this policy and
 any page with `ocr_unreviewed` status must be reviewed before compilation.
+A `failed` page may have text that extraction missed. A `blank` page has nothing
+on it: it needs no review and is never used as evidence.
 
 ## Citation schema
 

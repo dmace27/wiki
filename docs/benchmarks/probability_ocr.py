@@ -82,7 +82,7 @@ def extract(args):
         raise RuntimeError(f"Extraction did not retain all four pilot pages: {result}")
     for page, row in pages.items():
         if (not row["force_ocr"] or row["extraction_method"] != "ocr"
-                or row["text_status"] not in ("ocr_unreviewed", "failed")):
+                or row["text_status"] not in ("ocr_unreviewed", "failed", "blank")):
             raise RuntimeError(f"Unexpected method or review status for page {page}")
         (args.output / f"page-{page:02}.txt").write_text(row.pop("text"), encoding="utf-8")
     summary = {
@@ -140,8 +140,9 @@ def score(args):
         timing = args.output / f"correction-{page:02}.json"
         seconds = (json.loads(timing.read_text(encoding="utf-8"))["seconds"]
                    if timing.exists() else None)
-        if run["pages"][key]["text_status"] == "failed":
-            results[key] = {"status": "failed", "correction_seconds": seconds}
+        if run["pages"][key]["text_status"] in ("failed", "blank"):
+            results[key] = {"status": run["pages"][key]["text_status"],
+                            "correction_seconds": seconds}
             continue
         region = alignment[key]
         lines = raw.splitlines()

@@ -5,6 +5,7 @@
 #include "kc/review/review_service.hpp"
 #include "kc/storage/database.hpp"
 #include "kc/storage/project_initializer.hpp"
+#include "../page_image_fixture.hpp"
 #include "../test_support.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -656,4 +657,38 @@ TEST_CASE("suggestion run stops calling a model that keeps failing", "[page-sugg
   CHECK(results[1].outcome == kc::review::SuggestionOutcome::failed);
   CHECK(results[2].outcome == kc::review::SuggestionOutcome::not_attempted);
   CHECK_FALSE(std::filesystem::exists(folder / "page-0001.suggested.txt"));
+}
+
+TEST_CASE("blank pages get no suggestion and unreadable suggestions are refused", "[page-suggestion][blank-page]") {
+  using Suggestion = kc::review::SuggestionOutcome;
+  kc::test::TemporaryDirectory temporary;
+  const auto root = temporary.path() / "project";
+  const auto initialized = kc::storage::initialize_project(init_options(root));
+  kc::storage::Database database(initialized.state_path);
+  const auto source_id = seed_batch_source(root, database);
+  // Page 1 failed before blank pages had a status. The other pages have a
+  // draft, so they go to the model even though the fixture image is empty.
+  const auto image = root / ".knowledge-compiler/pages/batch.png";
+  kc::test::PageImage().save(image);
+  database.execute("UPDATE source_pages SET image_sha256 = " +
+                   sql_string(kc::source_import::sha256_file(image)) + " WHERE image_path IS NOT NULL");
+  kc::review::ReviewService reviewer(root);
+  const auto folder = temporary.path() / "batch";
+  static_cast<void>(reviewer.export_pending_pages(source_id, folder));
+
+  ScriptedModel model;
+  model.replies = {"[illegible]", "Bayes [illegible]"};
+  const auto suggested = reviewer.suggest_exported_pages(source_id, folder, model);
+  REQUIRE(suggested.size() == 3U);
+  CHECK(suggested[0].outcome == Suggestion::blank);
+  CHECK(suggested[1].outcome == Suggestion::suggested);
+  CHECK(model.requests.size() == 2U);
+  CHECK_FALSE(std::filesystem::exists(folder / "page-0001.suggested.txt"));
+
+  // Only the suggestion without any text is refused.
+  const auto results = reviewer.submit_exported_pages(source_id, folder, false, {2, 3});
+  REQUIRE(results[1].failure);
+  CHECK(results[1].failure->kind == kc::review::ReviewErrorKind::invalid_input);
+  CHECK(results[2].outcome == kc::review::BatchPageOutcome::suggestion_accepted);
+  CHECK(page_state(database) == "1:failed:0 2:ocr_unreviewed:0 3:reviewed:1 4:native:0");
 }

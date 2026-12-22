@@ -791,7 +791,8 @@ nlohmann::json status_success_json(const kc::status::ProjectStatus& status) {
          {"pages", {{"total", source.page_count},
                     {"ready", source.ready_pages},
                     {"pending_review", source.pending_review_pages},
-                    {"failed", source.failed_pages}}}});
+                    {"failed", source.failed_pages},
+                    {"blank", source.blank_pages}}}});
   }
   auto open = nlohmann::json::array();
   for (const auto& proposal : status.open_proposals) {
@@ -857,6 +858,7 @@ void print_status(const kc::status::ProjectStatus& status) {
       std::cout << source.page_count << " page(s): " << source.ready_pages << " ready, "
                 << source.pending_review_pages << " pending review, " << source.failed_pages
                 << " failed";
+      if (source.blank_pages != 0U) std::cout << ", " << source.blank_pages << " blank";
       if (*source.extraction_status != "completed") {
         std::cout << " (last extraction " << *source.extraction_status << ")";
       }
@@ -1413,6 +1415,9 @@ int main(const int argc, char** argv) {
         const auto pending = std::ranges::count_if(result.pages, [](const auto& page) {
           return kc::domain::needs_extraction_review(page.text_status, page.require_review);
         });
+        const auto blank = std::ranges::count(result.pages, kc::domain::TextStatus::blank,
+                                              &kc::domain::ExtractedPage::text_status);
+        if (blank > 0) std::cout << blank << " page(s) are blank and need no review.\n";
         if (pending > 0) {
           std::cout << pending << " page(s) need review before compilation. "
                     << "Run 'kc review extraction " << result.source_id.value << "'.\n";
@@ -1536,6 +1541,7 @@ int main(const int argc, char** argv) {
         } else if (!quiet) {
           std::cout << count(Outcome::suggested) << " suggested, " << count(Outcome::already_suggested)
                     << " already suggested, " << count(Outcome::not_needed) << " not needed, "
+                    << count(Outcome::blank) << " blank, "
                     << count(Outcome::failed) << " failed, " << count(Outcome::not_attempted)
                     << " not attempted\n";
           if (review_path) {

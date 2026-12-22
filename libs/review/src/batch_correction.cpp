@@ -2,6 +2,7 @@
 
 #include "kc/domain/path.hpp"
 #include "kc/domain/text.hpp"
+#include "kc/extraction/blank_page.hpp"
 #include "kc/import/sha256.hpp"
 #include "kc/models/page_transcription.hpp"
 
@@ -154,6 +155,7 @@ std::string_view to_string(const SuggestionOutcome value) {
     case SuggestionOutcome::suggested: return "suggested";
     case SuggestionOutcome::already_suggested: return "already_suggested";
     case SuggestionOutcome::not_needed: return "not_needed";
+    case SuggestionOutcome::blank: return "blank";
     case SuggestionOutcome::not_attempted: return "not_attempted";
     case SuggestionOutcome::failed: return "failed";
   }
@@ -277,6 +279,12 @@ std::vector<BatchPageResult> ReviewService::submit_exported_pages(
                             "suggestion file changed after it was generated; copy the text you "
                             "want into " + page_file_name(exported.page_number, ".txt"));
         }
+        if (!has_readable_text(suggestion)) {
+          throw ReviewError(ReviewErrorKind::invalid_input,
+                            "the model could not read this page, so its suggestion has no text to "
+                            "accept; if the page has writing, type it into " +
+                                page_file_name(exported.page_number, ".txt"));
+        }
         result.correction = correct_page_text(source_id, exported.page_number, std::move(suggestion),
                                               exported.page_id, exported.draft_text_sha256);
         result.outcome = BatchPageOutcome::suggestion_accepted;
@@ -355,6 +363,11 @@ std::vector<PageSuggestionResult> ReviewService::suggest_exported_pages(
       } else if (!page->image_path) {
         // Without an image a model invents a page instead of reading one.
         throw ReviewError(ReviewErrorKind::invalid_state, "page has no image to transcribe");
+      } else if (without_editor_changes(page->text).empty() &&
+                 extraction::is_blank_page(project_root_ / *page->image_path)) {
+        // Extracted before blank pages had their own status. Asked about one,
+        // the model answers "[illegible]" instead of nothing.
+        result.outcome = SuggestionOutcome::blank;
       } else if (consecutive_model_failures >= maximum_consecutive_model_failures) {
         result.outcome = SuggestionOutcome::not_attempted;
       } else {

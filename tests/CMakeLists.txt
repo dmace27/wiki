@@ -17,6 +17,7 @@ add_executable(kc_tests
   integration/search_index_tests.cpp
   unit/rendered_diff_tests.cpp
   unit/concept_identity_tests.cpp
+  unit/blank_page_tests.cpp
   unit/domain_json_tests.cpp
   unit/extraction_adapter_tests.cpp
   unit/id_tests.cpp
@@ -40,6 +41,7 @@ target_link_libraries(
     kc::storage
     kc::vault
     kc::updates
+    PNG::PNG
     yaml-cpp::yaml-cpp
     nlohmann_json_schema_validator::validator
     kc_project_options

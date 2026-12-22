@@ -40,7 +40,8 @@
         "native",
         "ocr_unreviewed",
         "reviewed",
-        "failed"
+        "failed",
+        "blank"
       ]
     },
     "extraction_method": {

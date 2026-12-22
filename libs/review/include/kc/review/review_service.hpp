@@ -144,6 +144,7 @@ enum class SuggestionOutcome {
   suggested,          ///< A new suggestion was saved.
   already_suggested,  ///< An earlier run saved one; it was kept.
   not_needed,         ///< The page is already reviewed or its draft was edited.
+  blank,              ///< The page has nothing on it, so the model was not asked.
   not_attempted,      ///< Skipped because the model kept failing.
   failed,             ///< No suggestion was saved; see `error`.
 };
@@ -249,7 +250,8 @@ class ReviewService {
   /// one refused page never blocks others. Rerunning is safe. Unedited drafts
   /// stay pending unless `accept_unchanged` is set. `accept_suggestions` lists
   /// pages whose model suggestion the reviewer checked; it is submitted instead
-  /// of the draft, and refused if the file changed since it was generated.
+  /// of the draft, and refused if the file changed since it was generated or
+  /// holds nothing but `[illegible]`.
   [[nodiscard]] std::vector<BatchPageResult> submit_exported_pages(
       const domain::SourceId& source_id, const std::filesystem::path& directory,
       bool accept_unchanged = false,

@@ -237,6 +237,9 @@ domain::TextStatus parse_text_status(const std::string_view value) {
   if (value == "failed") {
     return domain::TextStatus::failed;
   }
+  if (value == "blank") {
+    return domain::TextStatus::blank;
+  }
   throw ReviewError(ReviewErrorKind::state_error,
                     "project database contains an unknown extraction status");
 }
@@ -822,6 +825,9 @@ PageCorrectionResult ReviewService::accept_page_text(
   if (page == review.pages.end()) throw ReviewError(ReviewErrorKind::page_not_found, "page not found");
   if (page->text_status == domain::TextStatus::failed) {
     throw ReviewError(ReviewErrorKind::invalid_state, "failed extraction must be corrected before acceptance");
+  }
+  if (page->text_status == domain::TextStatus::blank) {
+    throw ReviewError(ReviewErrorKind::invalid_state, "page is blank, so there is no text to accept");
   }
   const auto inspected_hash = source_import::sha256_text(page->text);
   // A draft exported earlier may differ from the current page if extraction

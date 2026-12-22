@@ -57,6 +57,18 @@ TEST_CASE("blank and unrelated text is handled", "[suggestion-check]") {
   CHECK(flags[0].draft_lines.empty());
 }
 
+TEST_CASE("a suggestion of only illegible markers has no readable text", "[suggestion-check]") {
+  using kc::review::has_readable_text;
+  CHECK_FALSE(has_readable_text(""));
+  CHECK_FALSE(has_readable_text("[illegible]\n"));
+  CHECK_FALSE(has_readable_text(" [illegible]\r\n\n\t[illegible][illegible]"));
+  CHECK(has_readable_text("x = [illegible]\n"));
+  CHECK(has_readable_text("[illegible"));
+  const auto html = kc::review::render_suggestion_review(
+      {{.page_number = 1, .image_file = "page-0001.png", .suggestion = "[illegible]\n"}});
+  CHECK(html.find("cannot be accepted") != std::string::npos);
+}
+
 TEST_CASE("the review document escapes page text and marks flagged lines", "[suggestion-check]") {
   const auto html = kc::review::render_suggestion_review(
       {{.page_number = 3,

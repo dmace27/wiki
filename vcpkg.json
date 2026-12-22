@@ -8,6 +8,7 @@
     "cli11",
     "curl",
     "json-schema-validator",
+    "libpng",
     "nlohmann-json",
     "utf8proc",
     "yaml-cpp",

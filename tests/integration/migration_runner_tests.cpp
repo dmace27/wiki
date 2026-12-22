@@ -18,9 +18,9 @@ TEST_CASE("initial migration creates the documented database and is idempotent")
   const auto first = migrations.apply_all();
   const auto second = migrations.apply_all();
 
-  REQUIRE(first.applied_versions == std::vector<int>{1, 2, 3, 4, 5, 6, 7, 8, 9, 10});
+  REQUIRE(first.applied_versions == std::vector<int>{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11});
   CHECK(second.applied_versions.empty());
-  CHECK(database.scalar_integer("SELECT COUNT(*) FROM schema_migrations;") == 10);
+  CHECK(database.scalar_integer("SELECT COUNT(*) FROM schema_migrations;") == 11);
   CHECK(database.scalar_integer(
             "SELECT COUNT(*) FROM pragma_table_info('proposals') "
             "WHERE name = 'review_reason';") == 1);
@@ -73,7 +73,7 @@ TEST_CASE("proposal review migration upgrades an existing version-one project") 
       "'2026-08-11T12:00:00Z')");
 
   kc::storage::MigrationRunner upgrade(database, KC_TEST_MIGRATIONS_DIR);
-  CHECK(upgrade.apply_all().applied_versions == std::vector<int>{2, 3, 4, 5, 6, 7, 8, 9, 10});
+  CHECK(upgrade.apply_all().applied_versions == std::vector<int>{2, 3, 4, 5, 6, 7, 8, 9, 10, 11});
   CHECK(database.scalar_integer("SELECT COUNT(*) FROM proposals") == 1);
   CHECK(database.scalar_integer(
             "SELECT COUNT(*) FROM pragma_table_info('proposals') "
@@ -109,7 +109,7 @@ TEST_CASE("source identity migration preserves historical evidence and latest or
       "INSERT INTO apply_runs VALUES ('apply_old','prp_old','art_old',NULL,'hash',NULL,'t');");
 
   kc::storage::MigrationRunner upgrade(database, KC_TEST_MIGRATIONS_DIR);
-  CHECK(upgrade.apply_all().applied_versions == std::vector<int>{3, 4, 5, 6, 7, 8, 9, 10});
+  CHECK(upgrade.apply_all().applied_versions == std::vector<int>{3, 4, 5, 6, 7, 8, 9, 10, 11});
   CHECK(upgrade.apply_all().applied_versions.empty());
   CHECK(database.scalar_integer("PRAGMA foreign_keys") == 1);
   CHECK(database.scalar_integer("SELECT COUNT(*) FROM pragma_foreign_key_check") == 0);
@@ -168,7 +168,7 @@ TEST_CASE("review migration preserves historical page rows and all foreign-key p
   database.execute("INSERT INTO proposals(proposal_id,operation,payload_json,status,created_at) VALUES ('prp_legacy','create_article','{}','rejected','t');");
   database.execute("INSERT INTO proposal_citations VALUES ('prp_legacy','example',0,'pg_legacy',0,3,'old');");
   database.execute("INSERT INTO proposal_evidence VALUES ('prp_legacy','pg_legacy',12,'texthash','imagehash','sourcehash');");
-  REQUIRE(kc::storage::MigrationRunner(database,KC_TEST_MIGRATIONS_DIR).apply_all().applied_versions == std::vector<int>{6, 7, 8, 9, 10});
+  REQUIRE(kc::storage::MigrationRunner(database,KC_TEST_MIGRATIONS_DIR).apply_all().applied_versions == std::vector<int>{6, 7, 8, 9, 10, 11});
   CHECK(database.scalar_integer("SELECT rowid FROM source_pages") == 27);
   CHECK(database.scalar_integer("SELECT evidence_revision FROM source_pages") == 12);
   CHECK(database.scalar_integer("SELECT is_current FROM source_pages") == 1);
@@ -224,7 +224,7 @@ TEST_CASE("extraction review override upgrades populated version-seven pages") {
       "('p3','sv_notes',3,'reviewed','h3'),('p4','sv_notes',4,'failed','h4');");
 
   kc::storage::MigrationRunner upgrade(database, KC_TEST_MIGRATIONS_DIR);
-  REQUIRE(upgrade.apply_all().applied_versions == std::vector<int>{8, 9, 10});
+  REQUIRE(upgrade.apply_all().applied_versions == std::vector<int>{8, 9, 10, 11});
   CHECK(database.scalar_integer("SELECT handwritten FROM sources") == 0);
   // Only native and unreviewed OCR rows identify how the old text was obtained.
   CHECK(database.scalar_text(
@@ -239,4 +239,52 @@ TEST_CASE("extraction review override upgrades populated version-seven pages") {
   CHECK(upgrade.apply_all().applied_versions.empty());
   CHECK(database.scalar_integer("SELECT require_review FROM source_pages WHERE page_id = 'p1'") == 1);
   CHECK(database.scalar_integer("SELECT force_ocr FROM source_pages WHERE page_id = 'p1'") == 1);
+}
+
+TEST_CASE("blank page migration keeps populated version-ten pages and their references", "[blank-page]") {
+  kc::test::TemporaryDirectory temporary;
+  const auto legacy_directory = temporary.path() / "legacy-migrations";
+  std::filesystem::create_directory(legacy_directory);
+  for (const auto& file : std::filesystem::directory_iterator(KC_TEST_MIGRATIONS_DIR)) {
+    if (file.path().filename().string() < "011_") {
+      std::filesystem::copy_file(file.path(), legacy_directory / file.path().filename());
+    }
+  }
+  kc::storage::Database database(temporary.path() / "state.sqlite");
+  static_cast<void>(kc::storage::MigrationRunner(database, legacy_directory).apply_all());
+  database.execute(
+      "INSERT INTO sources VALUES ('src','Notes','pdf','t',NULL,1);"
+      "INSERT INTO source_versions VALUES "
+      "('sv','src','sourcehash','notes.pdf','sources/notes.pdf','application/pdf',8,'t');"
+      "INSERT INTO source_pages(rowid,page_id,source_version_id,page_number,image_path,text,text_status,"
+      "text_sha256,evidence_revision,image_sha256,is_current,supersedes_page_id,extraction_method,"
+      "require_review,force_ocr) VALUES "
+      "(7,'old','sv',1,'a.png','draft','ocr_unreviewed','h1',3,'i1',0,NULL,'ocr',1,1),"
+      "(9,'new','sv',1,'a.png','fixed','reviewed','h2',4,'i1',1,'old','ocr',1,1);"
+      "INSERT INTO proposals(proposal_id,operation,payload_json,status,created_at) "
+      "VALUES ('prp','create_article','{}','pending','t');"
+      "INSERT INTO proposal_citations VALUES ('prp','example',0,'old',0,3,'dra');");
+  const auto rows = [&] {
+    return database.scalar_text(
+        "SELECT group_concat(rowid || page_id || source_version_id || page_number || image_path || text || "
+        "text_status || text_sha256 || evidence_revision || image_sha256 || is_current || "
+        "COALESCE(supersedes_page_id, '-') || extraction_method || require_review || force_ocr, ' ') "
+        "FROM (SELECT rowid, * FROM source_pages ORDER BY rowid)");
+  };
+  const auto before = rows();
+
+  REQUIRE(kc::storage::MigrationRunner(database, KC_TEST_MIGRATIONS_DIR).apply_all().applied_versions ==
+          std::vector<int>{11});
+  CHECK(rows() == before);
+  CHECK(database.scalar_integer("SELECT COUNT(*) FROM pragma_foreign_key_check") == 0);
+  CHECK(database.scalar_text("SELECT p.text FROM proposal_citations c JOIN source_pages p USING (page_id)") == "draft");
+  database.execute(
+      "INSERT INTO source_pages(page_id,source_version_id,page_number,text_status,text_sha256) "
+      "VALUES ('cover','sv',2,'blank','h3')");
+  // The rebuilt table still allows only one current row per page and known statuses.
+  for (const auto* values : {"('twin','sv',1,'reviewed','h4')", "('odd','sv',3,'other','h5')"}) {
+    CHECK_THROWS_AS(database.execute("INSERT INTO source_pages(page_id,source_version_id,page_number,"
+                                     "text_status,text_sha256) VALUES " + std::string(values)),
+                    kc::storage::StorageError);
+  }
 }

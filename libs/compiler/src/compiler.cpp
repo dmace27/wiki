@@ -226,6 +226,9 @@ domain::TextStatus parse_text_status(const std::string_view status) {
   if (status == "failed") {
     return domain::TextStatus::failed;
   }
+  if (status == "blank") {
+    return domain::TextStatus::blank;
+  }
   throw CompilerError(CompilerErrorKind::state_error,
                       "project database contains an unknown page text status");
 }

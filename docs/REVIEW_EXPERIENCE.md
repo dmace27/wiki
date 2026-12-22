@@ -196,7 +196,8 @@ kc review extraction SOURCE_ID --submit-dir notes-review
 ```
 
 `--export-dir` writes the text and image of every page that needs review,
-including failed pages, which start blank. The folder must be new or empty, so
+including failed pages, whose text files start empty. Pages with `blank` status
+are left out. The folder must be new or empty, so
 unsubmitted edits are never replaced. `manifest.json` records each draft's page
 ID and text hash; leave it in place. Exporting changes no review state.
 
@@ -206,7 +207,7 @@ path. You can submit after any number of edits and run it again later:
 - An unedited page stays pending. Changes an editor makes by only saving the
   file (line endings, whitespace at the end) do not count as edits.
 - `--accept-unchanged` also accepts unedited drafts as they are. This makes
-  uncorrected OCR eligible for compilation. Blank pages still stay pending.
+  uncorrected OCR eligible for compilation. Pages with an empty draft still stay pending.
 - A page that changed after export, or whose file is missing, blank after an
   edit, or not UTF-8, is refused and reported. The other pages still submit.
 - After a page is submitted, further edits to its file are refused. Correct
@@ -253,6 +254,9 @@ each new page, and JSON lists the lines.
   command again after an interruption or failure to fill in missing pages.
 - Reviewed pages, drafts you edited, and existing suggestions are skipped.
   Delete a `.suggested.txt` file to generate it again.
+- A page with nothing on it is reported as `blank` and not sent to the model.
+- A suggestion that is only `[illegible]` cannot be accepted. If the page has
+  writing, type it into `page-NNNN.txt`.
 - After two model failures in a row, the remaining pages are not attempted.
 - To use a suggestion with changes, copy it into `page-NNNN.txt` and edit it
   there. A suggestion file that changed after it was generated is refused.

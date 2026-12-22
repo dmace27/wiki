@@ -288,8 +288,8 @@ accuracy score across both crop treatments.
 
 From the repository root, after building `kc`, use a new output directory
 for each run. The extraction command opens a scratch project and retains the
-full PNGs for review. A blank page 1 may give the full extraction run a
-failed status while all four requested pages are available.
+full PNGs for review. Exit 4 means OCR read nothing on some page with marks on
+it; all four requested pages may still be available.
 
 ```sh
 (
