@@ -42,7 +42,7 @@ class CurlHttpClient final : public HttpClient {
   [[nodiscard]] HttpResponse post_json(const HttpRequest& request) override;
 };
 
-/// Ollama `/api/chat` adapter using non-streaming JSON-schema output.
+/// Ollama `/api/chat` adapter using non-streaming JSON-schema or plain output.
 ///
 /// The adapter receives already-parsed settings from `kc.json`. It has an HTTP
 /// capability only: it is never given the project root or a vault writer.

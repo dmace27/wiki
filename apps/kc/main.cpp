@@ -4,6 +4,8 @@
 #include "kc/extraction/extractor.hpp"
 #include "kc/import/sha256.hpp"
 #include "kc/import/source_importer.hpp"
+#include "kc/models/ollama_language_model.hpp"
+#include "kc/models/page_transcription.hpp"
 #include "kc/review/review_service.hpp"
 #include "kc/search/search_index.hpp"
 #include "kc/status/doctor.hpp"
@@ -697,6 +699,32 @@ nlohmann::json batch_submit_json(const kc::domain::SourceId& source_id,
   return document;
 }
 
+/// Report every page's suggestion, including those saved beside failures.
+nlohmann::json batch_suggest_json(const kc::domain::SourceId& source_id, const std::string& model,
+                                  const std::vector<kc::review::PageSuggestionResult>& results) {
+  auto pages = nlohmann::json::array();
+  bool failed = false;
+  for (const auto& page : results) {
+    nlohmann::json item{{"page_number", page.page_number},
+                        {"outcome", kc::review::to_string(page.outcome)}};
+    if (page.text_path) item["text_path"] = kc::domain::path_to_utf8(*page.text_path);
+    if (page.error) item["error"] = *page.error;
+    failed = failed || page.outcome == kc::review::SuggestionOutcome::failed ||
+             page.outcome == kc::review::SuggestionOutcome::not_attempted;
+    pages.push_back(std::move(item));
+  }
+  nlohmann::json document{
+      {"ok", !failed},
+      {"command", "review extraction"},
+      {"result", {{"source_id", source_id.value}, {"model", model}, {"pages", std::move(pages)}}}};
+  if (failed) {
+    document["error"] = {{"code", "batch_incomplete"},
+                         {"message", "One or more pages have no suggestion; see result.pages. "
+                                     "Run the command again to retry them."}};
+  }
+  return document;
+}
+
 /// Discover a project while preserving review-specific error classification.
 void discover_review_project_if_unspecified(
     std::filesystem::path& project, const CLI::Option& project_option,
@@ -1038,6 +1066,21 @@ int main(const int argc, char** argv) {
   review_extraction_command->add_flag(
       "--accept-unchanged", accept_unchanged_drafts,
       "With --submit-dir, also accept drafts you did not edit")->needs(batch_submit_option);
+  std::vector<std::uint32_t> accepted_suggestions;
+  review_extraction_command->add_option(
+      "--accept-suggestions", accepted_suggestions,
+      "With --submit-dir, accept the suggestions you checked on these pages (such as 14,16)")
+      ->delimiter(',')->allow_extra_args(false)->needs(batch_submit_option);
+  std::filesystem::path batch_suggest_directory;
+  std::string suggestion_model{kc::models::default_page_transcription_model};
+  auto* batch_suggest_option = review_extraction_command->add_option(
+      "--suggest-dir", batch_suggest_directory,
+      "Write a local vision model's transcription beside each draft of an exported folder");
+  batch_suggest_option->excludes(review_page_option)->excludes(batch_export_option)
+      ->excludes(batch_submit_option);
+  review_extraction_command->add_option(
+      "--suggest-model", suggestion_model, "Ollama vision model for --suggest-dir")
+      ->capture_default_str()->needs(batch_suggest_option);
 
   auto* proposal_command =
       app.add_subcommand("proposal", "Review immutable article proposals");
@@ -1439,6 +1482,10 @@ int main(const int argc, char** argv) {
           } else {
             std::cout << "Exported " << exported.pages.size() << " page(s) to "
                       << kc::domain::path_to_utf8(exported.directory)
+                      << "\nOptional: have a local model suggest corrections first:\n"
+                      << project_command(project) << " review extraction " << source_id.value
+                      << " --suggest-dir "
+                      << terminal_argument(kc::domain::path_to_utf8(exported.directory))
                       << "\nEdit each page-NNNN.txt beside its page-NNNN.png, then run:\n"
                       << submit_command
                       << "\nUnedited pages stay pending; add --accept-unchanged to accept them as is.\n";
@@ -1446,9 +1493,55 @@ int main(const int argc, char** argv) {
         }
         return 0;
       }
+      if (batch_suggest_option->count() != 0U) {
+        auto model_config = reviewer.ollama_config();
+        model_config.model = suggestion_model;
+        kc::models::OllamaLanguageModel model(std::move(model_config));
+        // A run takes many minutes, so report each page as it finishes. Use
+        // stderr to keep JSON output on stdout parseable.
+        const auto results = reviewer.suggest_exported_pages(
+            source_id, batch_suggest_directory, model, [&](const auto& page) {
+              if (page.error) {
+                std::cerr << "kc review extraction: page " << page.page_number << ": "
+                          << *page.error << '\n';
+              } else if (!quiet && page.outcome == kc::review::SuggestionOutcome::suggested) {
+                std::cerr << "page " << page.page_number << " suggested\n";
+              }
+            });
+        const auto count = [&](const kc::review::SuggestionOutcome outcome) {
+          return std::ranges::count(results, outcome, &kc::review::PageSuggestionResult::outcome);
+        };
+        using Outcome = kc::review::SuggestionOutcome;
+        if (json_output) {
+          std::cout << batch_suggest_json(source_id, suggestion_model, results).dump() << '\n';
+        } else if (!quiet) {
+          std::cout << count(Outcome::suggested) << " suggested, " << count(Outcome::already_suggested)
+                    << " already suggested, " << count(Outcome::not_needed) << " not needed, "
+                    << count(Outcome::failed) << " failed, " << count(Outcome::not_attempted)
+                    << " not attempted\n";
+          if (count(Outcome::suggested) + count(Outcome::already_suggested) != 0) {
+            std::cout << "Nothing is accepted yet. Compare each page-NNNN.suggested.txt with its "
+                       "page-NNNN.png:\nthe model can silently correct what you wrote. Then accept "
+                       "the pages that match:\n"
+                    << project_command(project) << " review extraction " << source_id.value
+                    << " --submit-dir "
+                    << terminal_argument(kc::domain::path_to_utf8(
+                           std::filesystem::absolute(batch_suggest_directory).lexically_normal()))
+                    << " --accept-suggestions PAGE,PAGE\n";
+          }
+        }
+        if (count(Outcome::failed) + count(Outcome::not_attempted) == 0) return 0;
+        if (!json_output) {
+          std::cerr << "kc review extraction: run the command again to retry these pages; "
+                       "if the model is missing, run: ollama pull "
+                    << suggestion_model << '\n';
+        }
+        return 4;
+      }
       if (batch_submit_option->count() != 0U) {
         const auto results = reviewer.submit_exported_pages(source_id, batch_submit_directory,
-                                                            accept_unchanged_drafts);
+                                                            accept_unchanged_drafts,
+                                                            accepted_suggestions);
         int exit_code = 0;
         for (const auto& page : results) {
           if (page.failure) exit_code = std::max(exit_code, review_exit_code(page.failure->kind));
@@ -1469,7 +1562,8 @@ int main(const int argc, char** argv) {
         if (!quiet) {
           using Outcome = kc::review::BatchPageOutcome;
           std::cout << count(Outcome::corrected) << " corrected, " << count(Outcome::accepted)
-                    << " accepted unchanged, " << count(Outcome::already_reviewed)
+                    << " accepted unchanged, " << count(Outcome::suggestion_accepted)
+                    << " suggestions accepted, " << count(Outcome::already_reviewed)
                     << " already reviewed, " << count(Outcome::unedited)
                     << " unedited (not submitted), " << count(Outcome::failed) << " failed\n";
         }

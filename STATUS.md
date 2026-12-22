@@ -26,9 +26,9 @@ previous report are fixed and were verified with the real model:
   the config, database, Poppler, OCR, handwriting OCR, Ollama with the
   configured model, and pending recovery.
 
-The biggest remaining cost is **review effort**. 56 of the 58 handwritten
-pages still need correcting before they can be used, and Vision's text has
-many errors. Generated articles also need polishing: leaked `[4]` markers,
+The biggest cost in this test was **review effort**: 56 of the 58 handwritten
+pages still needed correcting, and Vision's text has many errors. Model
+suggestions now reduce this to checking pages (see item 1). Generated articles also need polishing: leaked `[4]` markers,
 heavy escaping, and empty sections.
 
 ## What I tested
@@ -59,18 +59,19 @@ changing any OCR engine or setting.
 
 ### P0: biggest effect on using it with your notes
 
-**1. Cut the review effort for handwriting.** This is now the main cost. Of
-the 59 Goodnotes pages, 2 are usable, 56 are pending, and 1 is the blank
-cover. Options, roughly in order of value:
+**1. Cut the review effort for handwriting. Done after this report's test
+run.** `kc review extraction SRC_ID --suggest-dir DIR` writes a local vision
+model's transcription beside each exported draft, and
+`--submit-dir DIR --accept-suggestions 14,16` accepts the pages you checked.
+Nothing is accepted automatically.
 
-- An LLM cleanup pass that turns each Vision draft into a suggested
-  correction, saved next to the draft in the export folder. You still review
-  it.
-- Record pages accepted with `--accept-unchanged` as "accepted with errors",
-  so a later cleanup or OCR run can find them again.
-- Connect UniMERNet (9/35 exact formulas in the benchmark, against 2/35 for
-  Vision) to formula regions. Any new OCR step must run the formula
-  benchmark first.
+- **Benchmark:** 24/35 exact and a 7.77% token edit rate, against 2/35 and
+  77.52% for Vision alone.
+- **Real run:** all 59 exported Goodnotes pages in 26 minutes with
+  `qwen3.8:27b`, no failures.
+- **What remains:** you still have to compare each page with its image. The
+  model sometimes corrects what you wrote. On page 30 it changed
+  `p_X(2) = 1/2` to `1/4`, and on page 16 `P(A_1|A_2)` to `P(A_2|A_1)`.
 
 **2. Treat a blank page as blank, not failed.** The Goodnotes cover makes
 every extraction exit **4**, and `kc status` then shows "last extraction
@@ -141,8 +142,10 @@ $KC import --handwritten "My Notes.pdf"      # typed PDFs/.md/.txt: no flag
 $KC status                                   # source IDs and next steps
 $KC extract SRC_ID                           # exit 4 can just be a blank page
 $KC review extraction SRC_ID --export-dir my-notes-review
-# edit page-NNNN.txt beside page-NNNN.png, then (repeat as often as you like):
-$KC review extraction SRC_ID --submit-dir my-notes-review
+$KC review extraction SRC_ID --suggest-dir my-notes-review   # about 27 s a page
+# compare page-NNNN.suggested.txt with page-NNNN.png and accept the ones that match;
+# otherwise edit page-NNNN.txt (repeat as often as you like):
+$KC review extraction SRC_ID --submit-dir my-notes-review --accept-suggestions 14,16
 $KC compile --concept "Topic" --source SRC_ID
 $KC proposal show PRP_ID                     # then the approve command it prints
 $KC apply PRP_ID

@@ -16,7 +16,7 @@ target_include_directories(
 
 target_link_libraries(
   kc_review
-  PUBLIC kc::domain kc::vault kc::extraction
+  PUBLIC kc::domain kc::vault kc::extraction kc::models
   PRIVATE
     kc::updates
     kc::import

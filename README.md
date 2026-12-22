@@ -194,8 +194,11 @@ For handwritten PDFs, mark the source at import and correct pages in a batch:
 ./build/dev/apps/kc/kc import --handwritten "./My Notes.pdf"
 ./build/dev/apps/kc/kc extract src_01J...
 ./build/dev/apps/kc/kc review extraction src_01J... --export-dir ./out/my-notes-review
-# Edit each page-NNNN.txt beside its page-NNNN.png.
-./build/dev/apps/kc/kc review extraction src_01J... --submit-dir ./out/my-notes-review
+# Optional: write page-NNNN.suggested.txt files with a local vision model.
+./build/dev/apps/kc/kc review extraction src_01J... --suggest-dir ./out/my-notes-review
+# Edit each page-NNNN.txt beside its page-NNNN.png, or accept checked suggestions.
+./build/dev/apps/kc/kc review extraction src_01J... --submit-dir ./out/my-notes-review \
+  --accept-suggestions 14,16
 ```
 
 This uses Apple Vision (macOS 13 or later) on every page, whatever `kc.json`

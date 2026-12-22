@@ -29,4 +29,6 @@ See [exact preview, JSON, correction history, and verification](../../docs/REVIE
 
 `batch_correction.cpp` exports pending pages to a folder and submits the edited
 files. It stores nothing itself: the manifest supplies the page ID and draft
-hash that `correct_page_text` checks for each page.
+hash that `correct_page_text` checks for each page. It also saves a vision
+model's suggested transcriptions beside the drafts. A suggestion is recorded in
+the manifest only, and reaches the database when the reviewer accepts its page.

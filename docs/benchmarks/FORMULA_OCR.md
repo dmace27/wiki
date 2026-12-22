@@ -169,9 +169,26 @@ above.
 
 | Engine | Exact matches | Token edits / reference tokens | Token edit rate | Recognition |
 | --- | ---: | ---: | ---: | ---: |
+| Vision draft + `qwen3.8:27b` | 24/35 | 47/605 | 7.77% | 122.13 s |
 | UniMERNet Tiny 0.2.3 | 9/35 | 151/605 | 24.96% | 13.49 s |
 | Apple Vision revision 3 | 2/35 | 469/605 | 77.52% | 3.82 s |
 | Tesseract 5.5.5 | 0/35 | 553/605 | 91.40% | 1.52 s |
+
+The `qwen3.8:27b` row measures `kc review extraction --suggest-dir` (December
+21, 2026, Ollama 0.33.2, model ID `aaee06c39dcf`, prompt
+`page-transcription-v1`, temperature 0, thinking off). Its driver runs Vision
+and then the model on each crop, as production does for a page. The time
+includes 40.8 s for the first crop, which loaded the model. Build and run it
+with:
+
+```sh
+cmake --build --preset dev --target formula_page_model
+"$py" "$bench" recognize --prepared "$base/images" --output "$base/qwen.json" \
+  --timeout 300 --engine 'apple-vision draft + qwen3.8:27b' \
+  --engine-version "$(ollama --version)" \
+  --preprocessing 'Canonical grayscale crop; Vision draft hint' \
+  --command "$PWD/build/dev/tests/formula_page_model" qwen3.8:27b
+```
 
 # Historical Goodnotes pilot
 

@@ -63,6 +63,17 @@ target_link_libraries(
   PRIVATE kc::storage kc_project_options
 )
 
+# Formula benchmark adapter for model suggestions. It needs a running Ollama
+# server, so it is built on request and never run by CTest.
+add_executable(
+  formula_page_model EXCLUDE_FROM_ALL
+  ${PROJECT_SOURCE_DIR}/docs/benchmarks/formula_page_model.cpp
+)
+target_link_libraries(
+  formula_page_model
+  PRIVATE kc::extraction kc::models kc_project_options
+)
+
 # Turn individual Catch2 TEST_CASE blocks into tests visible to CTest.
 include(Catch)
 catch_discover_tests(kc_tests)

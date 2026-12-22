@@ -1,7 +1,9 @@
 #include "kc/review/review_service.hpp"
 
 #include "kc/domain/path.hpp"
+#include "kc/domain/text.hpp"
 #include "kc/import/sha256.hpp"
+#include "kc/models/page_transcription.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -18,6 +20,7 @@ namespace kc::review {
 namespace {
 
 constexpr std::string_view manifest_name = "manifest.json";
+constexpr std::string_view suggestion_extension = ".suggested.txt";
 
 /// Derive file names from the page number only, so an edited manifest cannot
 /// point a submission at files outside the exported directory.
@@ -61,15 +64,43 @@ struct ManifestPage {
   std::uint32_t page_number{1};
   domain::PageId page_id;
   std::string draft_text_sha256;
+  /// Hash of the generated suggestion, if this page has one.
+  std::optional<std::string> suggestion_sha256;
 };
+
+/// `pages` follows the order of `document["pages"]`, so one index fits both.
+struct Manifest {
+  nlohmann::json document;
+  std::vector<ManifestPage> pages;
+};
+
+/// Replace the manifest in one step, so an interrupted run cannot leave a
+/// partial file that makes the whole folder unusable.
+void replace_manifest(const std::filesystem::path& directory, const nlohmann::json& document) {
+  const auto temporary = directory / "manifest.json.tmp";
+  write_file(temporary, document.dump(2) + "\n");
+  std::error_code error;
+  std::filesystem::rename(temporary, directory / manifest_name, error);
+  if (error) {
+    throw ReviewError(ReviewErrorKind::invalid_input,
+                      "could not update batch manifest: " + error.message());
+  }
+}
+
+/// Whether a file still holds the exported draft, ignoring editor-only changes.
+bool is_unedited(const std::string& file_text, const ManifestPage& exported,
+                 const std::string& current_text) {
+  return source_import::sha256_text(file_text) == exported.draft_text_sha256 ||
+         (source_import::sha256_text(current_text) == exported.draft_text_sha256 &&
+          without_editor_changes(file_text) == without_editor_changes(current_text));
+}
 
 /// Load the exported pages, refusing a folder that belongs to another source
 /// or to an older revision of this one.
-std::vector<ManifestPage> read_manifest(const std::filesystem::path& directory,
-                                        const ExtractionReview& review) {
+Manifest read_manifest(const std::filesystem::path& directory, const ExtractionReview& review) {
   const auto content = read_file(directory / manifest_name);
   try {
-    const auto manifest = nlohmann::json::parse(content);
+    auto manifest = nlohmann::json::parse(content);
     if (manifest.at("schema_version").get<int>() != 1) {
       throw ReviewError(ReviewErrorKind::invalid_input, "unsupported batch manifest version");
     }
@@ -87,8 +118,12 @@ std::vector<ManifestPage> read_manifest(const std::filesystem::path& directory,
       pages.push_back({.page_number = page.at("page_number").get<std::uint32_t>(),
                        .page_id = {page.at("page_id").get<std::string>()},
                        .draft_text_sha256 = page.at("draft_text_sha256").get<std::string>()});
+      if (page.contains("suggestion")) {
+        pages.back().suggestion_sha256 =
+            page.at("suggestion").at("text_sha256").get<std::string>();
+      }
     }
-    return pages;
+    return {.document = std::move(manifest), .pages = std::move(pages)};
   } catch (const nlohmann::json::exception&) {
     throw ReviewError(ReviewErrorKind::invalid_input, "batch manifest is not valid");
   }
@@ -106,9 +141,21 @@ std::string_view to_string(const BatchPageOutcome value) {
   switch (value) {
     case BatchPageOutcome::corrected: return "corrected";
     case BatchPageOutcome::accepted: return "accepted";
+    case BatchPageOutcome::suggestion_accepted: return "suggestion_accepted";
     case BatchPageOutcome::already_reviewed: return "already_reviewed";
     case BatchPageOutcome::unedited: return "unedited";
     case BatchPageOutcome::failed: return "failed";
+  }
+  return "failed";
+}
+
+std::string_view to_string(const SuggestionOutcome value) {
+  switch (value) {
+    case SuggestionOutcome::suggested: return "suggested";
+    case SuggestionOutcome::already_suggested: return "already_suggested";
+    case SuggestionOutcome::not_needed: return "not_needed";
+    case SuggestionOutcome::not_attempted: return "not_attempted";
+    case SuggestionOutcome::failed: return "failed";
   }
   return "failed";
 }
@@ -179,10 +226,20 @@ BatchExportResult ReviewService::export_pending_pages(
 
 std::vector<BatchPageResult> ReviewService::submit_exported_pages(
     const domain::SourceId& source_id, const std::filesystem::path& directory,
-    const bool accept_unchanged) const {
+    const bool accept_unchanged, const std::vector<std::uint32_t>& accept_suggestions) const {
   const auto review = review_extraction(source_id);
+  const auto manifest = read_manifest(directory, review);
+  // Check the whole list before submitting anything, so a mistyped page number
+  // cannot leave the command half done.
+  for (const auto page_number : accept_suggestions) {
+    const auto exported = std::ranges::find(manifest.pages, page_number, &ManifestPage::page_number);
+    if (exported == manifest.pages.end() || !exported->suggestion_sha256) {
+      throw ReviewError(ReviewErrorKind::invalid_input,
+                        "folder has no suggestion for page " + std::to_string(page_number));
+    }
+  }
   std::vector<BatchPageResult> results;
-  for (const auto& exported : read_manifest(directory, review)) {
+  for (const auto& exported : manifest.pages) {
     BatchPageResult result{.page_number = exported.page_number};
     try {
       auto text = read_file(directory / page_file_name(exported.page_number, ".txt"));
@@ -194,14 +251,35 @@ std::vector<BatchPageResult> ReviewService::submit_exported_pages(
       const auto current_hash = source_import::sha256_text(current->text);
       const auto file_hash = source_import::sha256_text(text);
       const bool draft_is_current = current_hash == exported.draft_text_sha256;
-      const bool unedited =
-          file_hash == exported.draft_text_sha256 ||
-          (draft_is_current && without_editor_changes(text) == without_editor_changes(current->text));
+      const bool unedited = is_unedited(text, exported, current->text);
+      const bool use_suggestion =
+          std::ranges::find(accept_suggestions, exported.page_number) != accept_suggestions.end();
 
       // Check this before staleness: after a partial run, the stored text is
-      // this file's text and no longer matches the exported draft hash.
-      if (current->text_status == domain::TextStatus::reviewed && file_hash == current_hash) {
+      // this file's text (or its suggestion) and no longer matches the
+      // exported draft hash.
+      if (current->text_status == domain::TextStatus::reviewed &&
+          (file_hash == current_hash || (unedited && exported.suggestion_sha256 == current_hash))) {
         result.outcome = BatchPageOutcome::already_reviewed;
+      } else if (use_suggestion) {
+        // Two candidate texts and one page: let the reviewer pick, never guess.
+        if (!unedited) {
+          throw ReviewError(ReviewErrorKind::invalid_input,
+                            "page has both your edits and an accepted suggestion; submit it "
+                            "without --accept-suggestions to use your edits");
+        }
+        auto suggestion =
+            read_file(directory / page_file_name(exported.page_number, suggestion_extension));
+        // Only the generated text can be accepted this way. A changed file may
+        // be a half-finished edit, which belongs in the draft file instead.
+        if (source_import::sha256_text(suggestion) != *exported.suggestion_sha256) {
+          throw ReviewError(ReviewErrorKind::invalid_state,
+                            "suggestion file changed after it was generated; copy the text you "
+                            "want into " + page_file_name(exported.page_number, ".txt"));
+        }
+        result.correction = correct_page_text(source_id, exported.page_number, std::move(suggestion),
+                                              exported.page_id, exported.draft_text_sha256);
+        result.outcome = BatchPageOutcome::suggestion_accepted;
       } else if (unedited && (!accept_unchanged || without_editor_changes(text).empty())) {
         // A blank draft is a failed page, so there is no text to accept.
         result.outcome = BatchPageOutcome::unedited;
@@ -220,6 +298,79 @@ std::vector<BatchPageResult> ReviewService::submit_exported_pages(
       result.outcome = BatchPageOutcome::failed;
       result.failure = BatchPageFailure{error.kind(), error.what()};
     }
+    results.push_back(std::move(result));
+  }
+  return results;
+}
+
+const domain::OllamaConfig& ReviewService::ollama_config() const noexcept {
+  return config_.providers.llm.ollama;
+}
+
+std::vector<PageSuggestionResult> ReviewService::suggest_exported_pages(
+    const domain::SourceId& source_id, const std::filesystem::path& directory,
+    models::LanguageModel& model,
+    const std::function<void(const PageSuggestionResult&)>& on_page) const {
+  // One slow page may time out, but two model failures in a row mean the model
+  // is missing or down, and every remaining page would fail the same way.
+  constexpr int maximum_consecutive_model_failures = 2;
+  int consecutive_model_failures = 0;
+  const auto review = review_extraction(source_id);
+  auto manifest = read_manifest(directory, review);
+  std::vector<PageSuggestionResult> results;
+  for (std::size_t index = 0; index < manifest.pages.size(); ++index) {
+    const auto& exported = manifest.pages[index];
+    const auto path = directory / page_file_name(exported.page_number, suggestion_extension);
+    PageSuggestionResult result{.page_number = exported.page_number};
+    try {
+      const auto page = std::ranges::find(review.pages, exported.page_number,
+                                          &ExtractionReviewPage::page_number);
+      if (page == review.pages.end()) {
+        throw ReviewError(ReviewErrorKind::page_not_found, "source has no such extracted page");
+      }
+      const auto draft = read_file(directory / page_file_name(exported.page_number, ".txt"));
+      if (page->text_status == domain::TextStatus::reviewed ||
+          !is_unedited(draft, exported, page->text)) {
+        result.outcome = SuggestionOutcome::not_needed;
+      } else if (exported.suggestion_sha256 && std::filesystem::exists(path)) {
+        // Keep it even if its text changed: the reviewer may be working in it.
+        result.outcome = SuggestionOutcome::already_suggested;
+        result.text_path = path;
+      } else if (page->page_id != exported.page_id ||
+                 source_import::sha256_text(page->text) != exported.draft_text_sha256) {
+        // The suggestion could never be accepted, so do not spend time on it.
+        throw ReviewError(ReviewErrorKind::invalid_state, "page changed after export; export it again");
+      } else if (!page->image_path) {
+        // Without an image a model invents a page instead of reading one.
+        throw ReviewError(ReviewErrorKind::invalid_state, "page has no image to transcribe");
+      } else if (consecutive_model_failures >= maximum_consecutive_model_failures) {
+        result.outcome = SuggestionOutcome::not_attempted;
+      } else {
+        const auto text =
+            models::transcribe_page(model, read_file(project_root_ / *page->image_path), page->text);
+        consecutive_model_failures = 0;
+        if (!domain::is_valid_source_text(text)) {
+          throw ReviewError(ReviewErrorKind::invalid_input, "model returned text that is not valid UTF-8");
+        }
+        // Record the hash only after the file is complete. If the run stops in
+        // between, the page has no recorded suggestion and is generated again.
+        write_file(path, text);
+        manifest.document["pages"][index]["suggestion"] = {
+            {"model", model.model_name()},
+            {"prompt_version", models::page_transcription_prompt_version},
+            {"text_sha256", source_import::sha256_text(text)}};
+        replace_manifest(directory, manifest.document);
+        result.outcome = SuggestionOutcome::suggested;
+        result.text_path = path;
+      }
+    } catch (const models::ModelAdapterError& error) {
+      ++consecutive_model_failures;
+      result.error = error.what();
+    } catch (const ReviewError& error) {
+      // Continue: pages are independent, and earlier suggestions are saved.
+      result.error = error.what();
+    }
+    if (on_page) on_page(result);
     results.push_back(std::move(result));
   }
   return results;

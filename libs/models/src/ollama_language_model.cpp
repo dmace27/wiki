@@ -2,7 +2,10 @@
 
 #include <nlohmann/json.hpp>
 
+#include <cstddef>
+#include <cstdint>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace kc::models {
@@ -23,6 +26,26 @@ std::string chat_endpoint(std::string base_url) {
     throw ModelAdapterError("Ollama base URL must include a host");
   }
   return base_url + "/api/chat";
+}
+
+/// Encode image bytes for Ollama's `images` field (RFC 4648, padded).
+std::string base64(const std::string_view bytes) {
+  constexpr std::string_view alphabet =
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  std::string encoded;
+  encoded.reserve((bytes.size() + 2U) / 3U * 4U);
+  for (std::size_t start = 0; start < bytes.size(); start += 3U) {
+    const auto group = bytes.substr(start, 3U);
+    std::uint32_t bits = 0;
+    for (std::size_t index = 0; index < 3U; ++index) {
+      bits = bits << 8U |
+             (index < group.size() ? static_cast<unsigned char>(group[index]) : 0U);
+    }
+    for (std::size_t index = 0; index < 4U; ++index) {
+      encoded.push_back(index <= group.size() ? alphabet[bits >> (18U - 6U * index) & 63U] : '=');
+    }
+  }
+  return encoded;
 }
 
 }  // namespace
@@ -53,14 +76,24 @@ LanguageModelResponse OllamaLanguageModel::generate(
   // Ollama's native chat endpoint accepts a JSON Schema in `format`. Streaming
   // is disabled because one complete JSON envelope is simpler and safer to
   // validate than a sequence of partial fragments.
-  const nlohmann::json body{
+  nlohmann::json body{
       {"model", config_.model},
       {"messages",
        {{{"role", "system"}, {"content", request.system_prompt}},
         {{"role", "user"}, {"content", request.user_prompt}}}},
-      {"format", request.response_schema},
       {"stream", false},
       {"options", {{"temperature", 0}}}};
+  if (!request.response_schema.is_null()) body["format"] = request.response_schema;
+  if (!request.images.empty()) {
+    auto images = nlohmann::json::array();
+    for (const auto& image : request.images) images.push_back(base64(image));
+    body["messages"][1]["images"] = std::move(images);
+    // Reading a page needs no reasoning phase, which would multiply its time.
+    body["think"] = false;
+    // Reserve room for the image, and stop a reply that loops on one line.
+    body["options"]["num_ctx"] = 16384;
+    body["options"]["num_predict"] = 4096;
+  }
 
   HttpResponse response;
   try {
@@ -89,6 +122,11 @@ LanguageModelResponse OllamaLanguageModel::generate(
         !envelope.at("message").contains("content") ||
         !envelope.at("message").at("content").is_string()) {
       throw ModelAdapterError("Ollama returned an incomplete response envelope");
+    }
+    // Cut-off JSON fails its later validation, but cut-off plain text would
+    // look like a complete reply, so refuse it here.
+    if (request.response_schema.is_null() && envelope.value("done_reason", "") == "length") {
+      throw ModelAdapterError("Ollama reply was cut off at the length limit");
     }
     return {envelope.at("message").at("content").get<std::string>()};
   } catch (const nlohmann::json::exception&) {

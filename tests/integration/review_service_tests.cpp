@@ -15,6 +15,7 @@
 #include <fstream>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace {
 
@@ -521,4 +522,128 @@ TEST_CASE("a refused batch page keeps newer text and does not block others", "[b
   static_cast<void>(importer.import_file(other_file, {.source_id = source_id}));
   static_cast<void>(kc::extraction::Extractor(root).extract(source_id));
   CHECK_THROWS_AS(reviewer.submit_exported_pages(source_id, folder), kc::review::ReviewError);
+}
+
+namespace {
+
+/// Replies in order; an empty optional simulates a provider failure.
+class ScriptedModel final : public kc::models::LanguageModel {
+ public:
+  std::vector<std::optional<std::string>> replies;
+  std::vector<kc::models::LanguageModelRequest> requests;
+  [[nodiscard]] std::string_view provider_name() const noexcept override { return "fixture"; }
+  [[nodiscard]] std::string_view model_name() const noexcept override { return "fixture-vision"; }
+  [[nodiscard]] kc::models::LanguageModelResponse generate(
+      const kc::models::LanguageModelRequest& request) override {
+    requests.push_back(request);
+    const auto reply = replies.at(requests.size() - 1U);
+    if (!reply) throw kc::models::ModelAdapterError("fixture failure");
+    return {*reply};
+  }
+};
+
+}  // namespace
+
+TEST_CASE("suggestions stay out of review state until their pages are accepted", "[batch-review][page-suggestion]") {
+  using Outcome = kc::review::BatchPageOutcome;
+  using Suggestion = kc::review::SuggestionOutcome;
+  kc::test::TemporaryDirectory temporary;
+  const auto root = temporary.path() / "project";
+  const auto initialized = kc::storage::initialize_project(init_options(root));
+  kc::storage::Database database(initialized.state_path);
+  const auto source_id = seed_batch_source(root, database);
+  kc::review::ReviewService reviewer(root);
+  const auto folder = temporary.path() / "batch";
+  static_cast<void>(reviewer.export_pending_pages(source_id, folder));
+  const auto before = page_state(database);
+
+  // The run survives one failed page, and a second run only fills that gap.
+  ScriptedModel model;
+  model.replies = {"Page one", std::nullopt, "Bayes' theorem", "belief based on evidence"};
+  const auto first = reviewer.suggest_exported_pages(source_id, folder, model);
+  REQUIRE(first.size() == 3U);
+  CHECK(first[0].outcome == Suggestion::suggested);
+  CHECK(first[1].outcome == Suggestion::failed);
+  CHECK(first[2].outcome == Suggestion::suggested);
+  const auto second = reviewer.suggest_exported_pages(source_id, folder, model);
+  CHECK(second[0].outcome == Suggestion::already_suggested);
+  CHECK(second[1].outcome == Suggestion::suggested);
+  REQUIRE(model.requests.size() == 4U);
+  CHECK(model.requests[3].images == std::vector<std::string>{"image"});
+  CHECK(model.requests[3].user_prompt.find("belifa baed") != std::string::npos);
+  CHECK(read_file(folder / "page-0002.txt") == "belifa baed on enidere\n");
+  CHECK(read_file(folder / "page-0002.suggested.txt") == "belief based on evidence\n");
+
+  // Neither suggesting nor a plain submission makes a page usable.
+  CHECK(reviewer.submit_exported_pages(source_id, folder)[1].outcome == Outcome::unedited);
+  CHECK(page_state(database) == before);
+
+  // An unknown page number refuses the whole command before anything is saved.
+  CHECK_THROWS_AS(reviewer.submit_exported_pages(source_id, folder, false, {2, 9}), kc::review::ReviewError);
+  CHECK(page_state(database) == before);
+
+  // Only the listed page changes, including for a page OCR could not read.
+  const auto accepted = reviewer.submit_exported_pages(source_id, folder, false, {1, 2});
+  CHECK(accepted[0].outcome == Outcome::suggestion_accepted);
+  CHECK(accepted[1].outcome == Outcome::suggestion_accepted);
+  CHECK(accepted[2].outcome == Outcome::unedited);
+  CHECK(page_state(database) == "1:reviewed:1 2:reviewed:1 3:ocr_unreviewed:0 4:native:0");
+  CHECK(database.scalar_text("SELECT text FROM source_pages WHERE page_number = 2") == "belief based on evidence\n");
+
+  // Repeating the command, or any later submission, leaves accepted pages alone.
+  const auto repeated = reviewer.submit_exported_pages(source_id, folder, true, {1, 2});
+  CHECK(repeated[0].outcome == Outcome::already_reviewed);
+  CHECK(repeated[1].outcome == Outcome::already_reviewed);
+  CHECK(repeated[2].outcome == Outcome::accepted);
+  CHECK(database.scalar_text("SELECT text FROM source_pages WHERE page_number = 3") == "Bayes theorem\n");
+  CHECK(reviewer.suggest_exported_pages(source_id, folder, model)[1].outcome == Suggestion::not_needed);
+}
+
+TEST_CASE("altered, stale, and competing suggestions are refused", "[batch-review][page-suggestion]") {
+  using Outcome = kc::review::BatchPageOutcome;
+  using Suggestion = kc::review::SuggestionOutcome;
+  kc::test::TemporaryDirectory temporary;
+  const auto root = temporary.path() / "project";
+  const auto initialized = kc::storage::initialize_project(init_options(root));
+  kc::storage::Database database(initialized.state_path);
+  const auto source_id = seed_batch_source(root, database);
+  kc::review::ReviewService reviewer(root);
+  const auto folder = temporary.path() / "batch";
+  static_cast<void>(reviewer.export_pending_pages(source_id, folder));
+  ScriptedModel model;
+  model.replies = {"One", "Two", "Three"};
+  static_cast<void>(reviewer.suggest_exported_pages(source_id, folder, model));
+
+  // Page 1's suggestion was altered, page 2 changed after export, and page 3
+  // has the reviewer's own edits.
+  write_file(folder / "page-0001.suggested.txt", "One, altered\n");
+  static_cast<void>(reviewer.correct_page_text(source_id, 2, "Newer correction\n"));
+  write_file(folder / "page-0003.txt", "My own edit\n");
+  const auto results = reviewer.submit_exported_pages(source_id, folder, false, {1, 2, 3});
+  for (const auto& page : results) CHECK(page.outcome == Outcome::failed);
+  CHECK(page_state(database) == "1:failed:0 2:reviewed:1 3:ocr_unreviewed:0 4:native:0");
+  CHECK(database.scalar_text("SELECT text FROM source_pages WHERE page_number = 2") == "Newer correction\n");
+  // The edit still submits on its own, and a rerun keeps the altered file.
+  CHECK(reviewer.submit_exported_pages(source_id, folder)[2].outcome == Outcome::corrected);
+  CHECK(reviewer.suggest_exported_pages(source_id, folder, model)[0].outcome == Suggestion::already_suggested);
+  CHECK(read_file(folder / "page-0001.suggested.txt") == "One, altered\n");
+}
+
+TEST_CASE("suggestion run stops calling a model that keeps failing", "[page-suggestion]") {
+  kc::test::TemporaryDirectory temporary;
+  const auto root = temporary.path() / "project";
+  const auto initialized = kc::storage::initialize_project(init_options(root));
+  kc::storage::Database database(initialized.state_path);
+  const auto source_id = seed_batch_source(root, database);
+  kc::review::ReviewService reviewer(root);
+  const auto folder = temporary.path() / "batch";
+  static_cast<void>(reviewer.export_pending_pages(source_id, folder));
+  ScriptedModel model;
+  model.replies = {std::nullopt, std::nullopt};
+  const auto results = reviewer.suggest_exported_pages(source_id, folder, model);
+  REQUIRE(results.size() == 3U);
+  CHECK(model.requests.size() == 2U);
+  CHECK(results[1].outcome == kc::review::SuggestionOutcome::failed);
+  CHECK(results[2].outcome == kc::review::SuggestionOutcome::not_attempted);
+  CHECK_FALSE(std::filesystem::exists(folder / "page-0001.suggested.txt"));
 }

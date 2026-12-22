@@ -6,6 +6,7 @@ add_library(kc_models STATIC
   src/concept_prompt.cpp
   src/model_runner.cpp
   src/ollama_language_model.cpp
+  src/page_transcription.cpp
   src/proposal_validator.cpp
 )
 

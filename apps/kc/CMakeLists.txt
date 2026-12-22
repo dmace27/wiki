@@ -8,6 +8,7 @@ target_link_libraries(
     kc::compiler
     kc::extraction
     kc::import
+    kc::models
     kc::review
     kc::search
     kc::status

@@ -6,8 +6,8 @@ validation, and redacted model-run auditing.
 
 ## Capability boundaries
 
-`LanguageModel` receives only three in-memory values: a system prompt, a user
-prompt, and a response schema. It returns untrusted text. The interface exposes
+`LanguageModel` receives only in-memory values: a system prompt, a user
+prompt, a response schema, and optional image bytes. It returns untrusted text. The interface exposes
 no project root, filesystem path, database, vault writer, command runner, or
 write callback. Provider implementations therefore cannot write vault files.
 
@@ -37,6 +37,15 @@ The adapter posts to `<base_url>/api/chat` with:
 libcurl performs one bounded JSON POST. It does not use credentials, cookies,
 redirects, environment proxies, or filesystem output. HTTP response bodies are capped
 at 16 MiB and provider error bodies are never persisted.
+
+## Page transcription
+
+`transcribe_page` sends one page image and its OCR draft and returns a suggested
+transcription. It asks for plain text because models often leave LaTeX
+backslashes unescaped in JSON. Image requests disable thinking and set
+`num_ctx` 16384 and `num_predict` 4096; a reply cut off at that limit is an
+error. These runs are not recorded in `model_runs`, because nothing they produce
+is stored until a reviewer accepts it.
 
 ## Validation and audit statuses
 

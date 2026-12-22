@@ -5,17 +5,21 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace kc::models {
 
-/// Complete, provider-neutral input for one schema-constrained generation.
+/// Complete, provider-neutral input for one generation.
 ///
 /// This type intentionally contains no filesystem paths or write callbacks.
 /// A provider therefore cannot modify a vault, project source, or cache file.
 struct LanguageModelRequest {
   std::string system_prompt;
   std::string user_prompt;
-  nlohmann::json response_schema;
+  /// JSON Schema for the reply, or null to request plain text.
+  nlohmann::json response_schema{};
+  /// Raw encoded image bytes (such as PNG) shown with the user prompt.
+  std::vector<std::string> images{};
 };
 
 /// A model's untrusted textual response before structural validation.

@@ -4,10 +4,12 @@
 #include <nlohmann/json.hpp>
 #include "kc/vault/preview.hpp"
 #include "kc/extraction/adapters.hpp"
+#include "kc/models/language_model.hpp"
 
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -114,6 +116,7 @@ struct BatchExportResult {
 enum class BatchPageOutcome {
   corrected,         ///< The edited text was recorded as reviewed.
   accepted,          ///< The unedited draft was accepted on request.
+  suggestion_accepted,  ///< The model's suggestion was accepted on request.
   already_reviewed,  ///< An earlier submission already recorded this text.
   unedited,          ///< The draft was not edited, so the page is still pending.
   failed,            ///< The page was refused; its review state is unchanged.
@@ -127,12 +130,32 @@ struct BatchPageFailure {
   std::string message;
 };
 
-/// `correction` is set for corrected/accepted pages, `failure` for failed ones.
+/// `correction` is set for newly submitted pages, `failure` for failed ones.
 struct BatchPageResult {
   std::uint32_t page_number{1};
   BatchPageOutcome outcome{BatchPageOutcome::unedited};
   std::optional<PageCorrectionResult> correction;
   std::optional<BatchPageFailure> failure;
+};
+
+/// What a suggestion run did with one exported page.
+enum class SuggestionOutcome {
+  suggested,          ///< A new suggestion was saved.
+  already_suggested,  ///< An earlier run saved one; it was kept.
+  not_needed,         ///< The page is already reviewed or its draft was edited.
+  not_attempted,      ///< Skipped because the model kept failing.
+  failed,             ///< No suggestion was saved; see `error`.
+};
+
+/// Convert an outcome to its stable snake_case JSON value.
+[[nodiscard]] std::string_view to_string(SuggestionOutcome value);
+
+/// `text_path` is set when a suggestion exists, `error` when the page failed.
+struct PageSuggestionResult {
+  std::uint32_t page_number{1};
+  SuggestionOutcome outcome{SuggestionOutcome::failed};
+  std::optional<std::filesystem::path> text_path;
+  std::optional<std::string> error;
 };
 
 /// Compact proposal metadata used by `kc proposal list`.
@@ -218,10 +241,24 @@ class ReviewService {
       const domain::SourceId& source_id, const std::filesystem::path& directory) const;
   /// Submit the edited files of an exported directory, each page on its own, so
   /// one refused page never blocks others. Rerunning is safe. Unedited drafts
-  /// stay pending unless `accept_unchanged` is set.
+  /// stay pending unless `accept_unchanged` is set. `accept_suggestions` lists
+  /// pages whose model suggestion the reviewer checked; it is submitted instead
+  /// of the draft, and refused if the file changed since it was generated.
   [[nodiscard]] std::vector<BatchPageResult> submit_exported_pages(
       const domain::SourceId& source_id, const std::filesystem::path& directory,
-      bool accept_unchanged = false) const;
+      bool accept_unchanged = false,
+      const std::vector<std::uint32_t>& accept_suggestions = {}) const;
+  /// Save a model's transcription beside each exported draft that still needs
+  /// one. Changes no review state: a suggestion counts only once accepted.
+  /// Progress is saved per page, so an interrupted run can be repeated.
+  /// `on_page` reports each result as soon as it is known.
+  [[nodiscard]] std::vector<PageSuggestionResult> suggest_exported_pages(
+      const domain::SourceId& source_id, const std::filesystem::path& directory,
+      models::LanguageModel& model,
+      const std::function<void(const PageSuggestionResult&)>& on_page = {}) const;
+  /// Return the project's Ollama connection settings, for callers that build
+  /// the model passed to `suggest_exported_pages`.
+  [[nodiscard]] const domain::OllamaConfig& ollama_config() const noexcept;
   /// Return an absolute, containment/hash-verified image for a selected page.
   [[nodiscard]] std::filesystem::path page_image(const domain::SourceId& source_id,
                                                std::uint32_t page_number) const;

@@ -1,5 +1,6 @@
 #include "kc/domain/json.hpp"
 #include "kc/models/model_runner.hpp"
+#include "kc/models/page_transcription.hpp"
 #include "kc/storage/database.hpp"
 #include "kc/storage/project_initializer.hpp"
 #include "../test_support.hpp"
@@ -314,4 +315,52 @@ TEST_CASE("common invalid contract fixtures remain redacted invalid model respon
         static_cast<std::int64_t>(invalid_count));
   CHECK(database.scalar_integer("SELECT COUNT(*) FROM proposals") == 0);
   CHECK(std::filesystem::is_empty(root / "vault"));
+}
+
+TEST_CASE("page transcription sends the image and draft and expects plain text", "[page-suggestion]") {
+  auto http = std::make_shared<RecordingHttpClient>();
+  kc::models::OllamaLanguageModel model({.model = "fixture-vision"}, http);
+
+  // LaTeX backslashes must survive, and a fence around the reply must not.
+  http->next_response = ollama_envelope("```text\n$\\frac{1}{2} \\neq x$\n```");
+  CHECK(kc::models::transcribe_page(model, "Ma", " rough draft \n") == "$\\frac{1}{2} \\neq x$\n");
+  const auto body = nlohmann::json::parse(http->last_request.json_body);
+  CHECK(body.at("model") == "fixture-vision");
+  CHECK_FALSE(body.contains("format"));
+  CHECK(body.at("think") == false);
+  CHECK(body.at("messages")[1].at("images") == nlohmann::json{"TWE="});
+  CHECK(body.at("messages")[1].at("content").get<std::string>().ends_with("\nrough draft"));
+
+  // Standard base64 vectors cover every padding length and high bytes.
+  const auto encoded = [&](const std::string& image) {
+    static_cast<void>(kc::models::transcribe_page(model, image, ""));
+    return nlohmann::json::parse(http->last_request.json_body)
+        .at("messages")[1].at("images")[0].get<std::string>();
+  };
+  CHECK(encoded("M") == "TQ==");
+  CHECK(encoded("Man") == "TWFu");
+  CHECK(encoded("\xff\xfe\xfd\xfc") == "//79/A==");
+
+  // A blank page gives an empty suggestion rather than a lone newline.
+  http->next_response = ollama_envelope(" \n");
+  CHECK(kc::models::transcribe_page(model, "Ma", "").empty());
+
+  // A reply cut off at the token limit must not pass as a complete page.
+  auto cut_off = nlohmann::json::parse(ollama_envelope("half a page").body);
+  cut_off["done_reason"] = "length";
+  http->next_response = {.status_code = 200, .body = cut_off.dump()};
+  CHECK_THROWS_AS(kc::models::transcribe_page(model, "Ma", ""), kc::models::ModelAdapterError);
+}
+
+TEST_CASE("structured generation keeps its request shape", "[page-suggestion]") {
+  auto http = std::make_shared<RecordingHttpClient>();
+  http->next_response = ollama_envelope("{}");
+  kc::models::OllamaLanguageModel model({}, http);
+  static_cast<void>(model.generate({.system_prompt = "s", .user_prompt = "u",
+                                    .response_schema = {{"type", "object"}}}));
+  const auto body = nlohmann::json::parse(http->last_request.json_body);
+  CHECK(body.at("format") == nlohmann::json{{"type", "object"}});
+  CHECK(body.at("options") == nlohmann::json{{"temperature", 0}});
+  CHECK_FALSE(body.contains("think"));
+  CHECK_FALSE(body.at("messages")[1].contains("images"));
 }

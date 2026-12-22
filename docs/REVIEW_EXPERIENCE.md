@@ -213,6 +213,41 @@ path. You can submit after any number of edits and run it again later:
   that page with `--page N --text-file`.
 - A folder from another source or an older source revision is refused.
 
+### Let a local model suggest corrections
+
+```bash
+kc review extraction SOURCE_ID --export-dir notes-review
+kc review extraction SOURCE_ID --suggest-dir notes-review
+# Compare each page-NNNN.suggested.txt with its page-NNNN.png.
+kc review extraction SOURCE_ID --submit-dir notes-review --accept-suggestions 14,16
+```
+
+`--suggest-dir` sends each page image and its OCR draft to an Ollama vision
+model on the server configured in `kc.json`, and writes the transcription to
+`page-NNNN.suggested.txt`. The draft file is not touched and no review state
+changes, so suggested pages stay out of compilation until you accept them.
+
+**Compare every page before accepting it.** The model is told to copy mistakes,
+but it still sometimes replaces what you wrote with what a textbook would say,
+such as `P(A_1|A_2)` with `P(A_2|A_1)`. The result reads well, so the error is
+easy to miss.
+
+- The default model is `qwen3.8:27b`. Choose another vision model with
+  `--suggest-model NAME`. The compile model in `kc.json` is not used.
+- Pages run one at a time, and each result is saved when it finishes. Run the
+  command again after an interruption or failure to fill in missing pages.
+- Reviewed pages, drafts you edited, and existing suggestions are skipped.
+  Delete a `.suggested.txt` file to generate it again.
+- After two model failures in a row, the remaining pages are not attempted.
+- To use a suggestion with changes, copy it into `page-NNNN.txt` and edit it
+  there. A suggestion file that changed after it was generated is refused.
+- A page with both your edits and `--accept-suggestions` is refused.
+- `--submit-dir` still submits your edited pages in the same command.
+
+`manifest.json` records each suggestion's model, prompt version, and text hash.
+See the [formula benchmark](benchmarks/FORMULA_OCR.md#reference-runs) for its
+accuracy.
+
 ## Corrections after citation and retained history
 
 Current pages are selected by `source_pages.is_current`. Migration 006 preserves
