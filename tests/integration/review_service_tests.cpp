@@ -573,6 +573,11 @@ TEST_CASE("suggestions stay out of review state until their pages are accepted",
   CHECK(model.requests[3].user_prompt.find("belifa baed") != std::string::npos);
   CHECK(read_file(folder / "page-0002.txt") == "belifa baed on enidere\n");
   CHECK(read_file(folder / "page-0002.suggested.txt") == "belief based on evidence\n");
+  // The document covers suggestions from both runs, beside their images.
+  const auto document = read_file(folder / kc::review::suggestion_review_name);
+  CHECK(document.find("<img src=\"page-0001.png\"") != std::string::npos);
+  CHECK(document.find("belief based on evidence") != std::string::npos);
+  CHECK(document.find("Bayes' theorem") != std::string::npos);
 
   // Neither suggesting nor a plain submission makes a page usable.
   CHECK(reviewer.submit_exported_pages(source_id, folder)[1].outcome == Outcome::unedited);
@@ -611,8 +616,13 @@ TEST_CASE("altered, stale, and competing suggestions are refused", "[batch-revie
   const auto folder = temporary.path() / "batch";
   static_cast<void>(reviewer.export_pending_pages(source_id, folder));
   ScriptedModel model;
-  model.replies = {"One", "Two", "Three"};
-  static_cast<void>(reviewer.suggest_exported_pages(source_id, folder, model));
+  model.replies = {"One", "Two", "Bayes theorem 5"};
+  const auto suggested = reviewer.suggest_exported_pages(source_id, folder, model);
+  CHECK(suggested[1].flags.empty());
+  REQUIRE(suggested[2].flags.size() == 1U);
+  // A rerun flags kept suggestions again without calling the model.
+  CHECK(reviewer.suggest_exported_pages(source_id, folder, model)[2].flags.size() == 1U);
+  CHECK(model.requests.size() == 3U);
 
   // Page 1's suggestion was altered, page 2 changed after export, and page 3
   // has the reviewer's own edits.

@@ -32,3 +32,7 @@ files. It stores nothing itself: the manifest supplies the page ID and draft
 hash that `correct_page_text` checks for each page. It also saves a vision
 model's suggested transcriptions beside the drafts. A suggestion is recorded in
 the manifest only, and reaches the database when the reviewer accepts its page.
+
+`suggestion_check.cpp` compares a suggestion with the OCR draft, flags lines
+whose digits or comparison signs the draft lacks, and renders `review.html`. It
+is pure: it reads and writes no files.

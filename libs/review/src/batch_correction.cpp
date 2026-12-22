@@ -318,10 +318,22 @@ std::vector<PageSuggestionResult> ReviewService::suggest_exported_pages(
   const auto review = review_extraction(source_id);
   auto manifest = read_manifest(directory, review);
   std::vector<PageSuggestionResult> results;
+  std::vector<SuggestionReviewPage> review_pages;
   for (std::size_t index = 0; index < manifest.pages.size(); ++index) {
     const auto& exported = manifest.pages[index];
     const auto path = directory / page_file_name(exported.page_number, suggestion_extension);
     PageSuggestionResult result{.page_number = exported.page_number};
+    // Flags are derived from the two texts, so they are computed on every run
+    // and never stored where they could go stale.
+    const auto add_to_review = [&](const std::string& draft, const std::string& suggestion) {
+      result.text_path = path;
+      result.flags = check_suggestion(draft, suggestion);
+      review_pages.push_back({.page_number = exported.page_number,
+                              .image_file = page_file_name(exported.page_number, ".png"),
+                              .suggestion = suggestion,
+                              .draft_is_blank = without_editor_changes(draft).empty(),
+                              .flags = result.flags});
+    };
     try {
       const auto page = std::ranges::find(review.pages, exported.page_number,
                                           &ExtractionReviewPage::page_number);
@@ -334,8 +346,8 @@ std::vector<PageSuggestionResult> ReviewService::suggest_exported_pages(
         result.outcome = SuggestionOutcome::not_needed;
       } else if (exported.suggestion_sha256 && std::filesystem::exists(path)) {
         // Keep it even if its text changed: the reviewer may be working in it.
+        add_to_review(draft, read_file(path));
         result.outcome = SuggestionOutcome::already_suggested;
-        result.text_path = path;
       } else if (page->page_id != exported.page_id ||
                  source_import::sha256_text(page->text) != exported.draft_text_sha256) {
         // The suggestion could never be accepted, so do not spend time on it.
@@ -360,8 +372,8 @@ std::vector<PageSuggestionResult> ReviewService::suggest_exported_pages(
             {"prompt_version", models::page_transcription_prompt_version},
             {"text_sha256", source_import::sha256_text(text)}};
         replace_manifest(directory, manifest.document);
+        add_to_review(draft, text);
         result.outcome = SuggestionOutcome::suggested;
-        result.text_path = path;
       }
     } catch (const models::ModelAdapterError& error) {
       ++consecutive_model_failures;
@@ -372,6 +384,14 @@ std::vector<PageSuggestionResult> ReviewService::suggest_exported_pages(
     }
     if (on_page) on_page(result);
     results.push_back(std::move(result));
+  }
+  const auto review_path = directory / suggestion_review_name;
+  if (review_pages.empty()) {
+    // Nothing is left to check; do not leave a list of finished pages behind.
+    std::error_code ignored;
+    std::filesystem::remove(review_path, ignored);
+  } else {
+    write_file(review_path, render_suggestion_review(review_pages));
   }
   return results;
 }

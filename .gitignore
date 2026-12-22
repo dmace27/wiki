@@ -20,6 +20,8 @@ sources/
 *.[gG][oO][oO][dD][nN][oO][tT][eE][sS]
 # Page text exported by `kc review extraction --draft-out`.
 page-*.txt
+# Page text beside its image, written by `--suggest-dir`.
+review.html
 corrected-page*.txt
 # The one public document: the pinned formula benchmark source.
 !/docs/formula_benchmarking/handwritten.pdf

@@ -5,6 +5,7 @@
 #include "kc/vault/preview.hpp"
 #include "kc/extraction/adapters.hpp"
 #include "kc/models/language_model.hpp"
+#include "kc/review/suggestion_check.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -150,11 +151,16 @@ enum class SuggestionOutcome {
 /// Convert an outcome to its stable snake_case JSON value.
 [[nodiscard]] std::string_view to_string(SuggestionOutcome value);
 
+/// Side-by-side document `suggest_exported_pages` writes into the folder.
+inline constexpr std::string_view suggestion_review_name = "review.html";
+
 /// `text_path` is set when a suggestion exists, `error` when the page failed.
 struct PageSuggestionResult {
   std::uint32_t page_number{1};
   SuggestionOutcome outcome{SuggestionOutcome::failed};
   std::optional<std::filesystem::path> text_path;
+  /// Lines to check first. No flags does not mean the suggestion is correct.
+  std::vector<SuggestionFlag> flags;
   std::optional<std::string> error;
 };
 
@@ -251,6 +257,8 @@ class ReviewService {
   /// Save a model's transcription beside each exported draft that still needs
   /// one. Changes no review state: a suggestion counts only once accepted.
   /// Progress is saved per page, so an interrupted run can be repeated.
+  /// Flags doubtful lines, including in earlier suggestions, and finishes by
+  /// rewriting `suggestion_review_name` for every page that has a suggestion.
   /// `on_page` reports each result as soon as it is known.
   [[nodiscard]] std::vector<PageSuggestionResult> suggest_exported_pages(
       const domain::SourceId& source_id, const std::filesystem::path& directory,

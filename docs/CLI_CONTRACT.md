@@ -22,7 +22,7 @@ Every command accepts:
 | `kc extract` | `SOURCE_ID [--force] [--require-review \| --review-page N ...] [--ocr-all \| --ocr-page N ...]` | Extract PDF pages with optional page-level review and OCR overrides. |
 | `kc review extraction` | `SOURCE_ID [--page N] [--text TEXT \| --text-file PATH \| --accept \| --draft-out PATH] [--preview] [--expect-text-sha256 SHA256] [--open-image]` | Inspect current image/text/status; export a draft, preview a correction's diff, accept unchanged, or correct text. Cited corrections retain old identities. Every option except listing requires `--page`. |
 | `kc review extraction` | `SOURCE_ID --export-dir PATH \| --submit-dir PATH [--accept-unchanged] [--accept-suggestions N,N]` | Export every page needing review to a folder, or submit its edited files and checked suggestions. Excludes `--page`. |
-| `kc review extraction` | `SOURCE_ID --suggest-dir PATH [--suggest-model NAME]` | Write a local vision model's transcription beside each exported draft. Changes no review state. |
+| `kc review extraction` | `SOURCE_ID --suggest-dir PATH [--suggest-model NAME]` | Write a local vision model's transcription beside each exported draft, and `review.html` to compare them with the pages. Changes no review state. |
 | `kc compile` | `--concept TITLE [--source SOURCE_ID...] [--regenerate]` | Select new evidence and create a validated pending proposal; updates accumulate by default. `--regenerate` explicitly proposes replacement of an existing article. |
 | `kc proposal list` | `[--status STATUS]` | List proposals. |
 | `kc proposal show` | `PROPOSAL_ID [--allow-overwrite-user-file]` | Show exact Markdown/diff, destination/collisions/validation, citations, and preview token. |
@@ -185,7 +185,11 @@ code is the highest per-page code. Unedited pages are not a failure.
 
 `--suggest-dir` reports progress on stderr. JSON `result` has the `model` and
 `pages`, each with an `outcome`: `suggested`, `already_suggested`, `not_needed`,
-`not_attempted`, or `failed` (with an `error` message). If any page failed or
+`not_attempted`, or `failed` (with an `error` message). `review_path` is the
+side-by-side document, or null when no page has a suggestion. Each page with a
+suggestion has `flags`: a one-based `line` of the suggestion and the `unmatched`
+digits or comparison signs that the OCR draft lacks there. Flags are hints and
+do not affect the exit code or acceptance. If any page failed or
 was not attempted, `ok` is false with code `batch_incomplete` and the exit code
 is 4. Saved suggestions are kept.
 

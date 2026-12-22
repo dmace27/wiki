@@ -218,7 +218,7 @@ path. You can submit after any number of edits and run it again later:
 ```bash
 kc review extraction SOURCE_ID --export-dir notes-review
 kc review extraction SOURCE_ID --suggest-dir notes-review
-# Compare each page-NNNN.suggested.txt with its page-NNNN.png.
+# Open notes-review/review.html and compare each page with its suggestion.
 kc review extraction SOURCE_ID --submit-dir notes-review --accept-suggestions 14,16
 ```
 
@@ -231,6 +231,21 @@ changes, so suggested pages stay out of compilation until you accept them.
 but it still sometimes replaces what you wrote with what a textbook would say,
 such as `P(A_1|A_2)` with `P(A_2|A_1)`. The result reads well, so the error is
 easy to miss.
+
+`review.html` in the same folder shows each page image beside its suggestion.
+It is a local file that loads nothing from the network, and every run rewrites
+it. It highlights lines to check first: those with a digit or a comparison sign
+(`<`, `>`, `≤`, `≥`, `≠`) that the OCR draft does not have at that place, along
+with what OCR read there. OCR garbles words but rarely invents a number, so a
+number only the model has deserves a look. The terminal prints the count for
+each new page, and JSON lists the lines.
+
+- A highlighted line is often correct, because OCR also misses numbers.
+- A line without a highlight can still be wrong. Changed words, letters, and
+  other symbols, a wrong `1`, and missing lines are not detected. OCR loses the
+  `1` in most fractions, so checking it would highlight far more correct lines.
+- To check a folder from an earlier version, run `--suggest-dir` on it again.
+  Pages that already have a suggestion do not use the model.
 
 - The default model is `qwen3.8:27b`. Choose another vision model with
   `--suggest-model NAME`. The compile model in `kc.json` is not used.

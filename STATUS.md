@@ -17,8 +17,9 @@ What's left falls into three groups:
 
 1. **Privacy.** Your notes PDF and a purchased ebook are out of the branch
    history, but GitHub still has to clear its cached copies.
-2. **Trust in suggestions.** The model still changes what you wrote. It's easy
-   to miss, and a blank page gets `[illegible]` as its suggestion.
+2. **Trust in suggestions.** The model still changes what you wrote.
+   `review.html` now highlights changed numbers, but not changed words or
+   letters, and a blank page gets `[illegible]` as its suggestion.
 3. **Article output.** `[1]`-style markers are now on almost every sentence,
    and nearly every punctuation mark is escaped.
 
@@ -62,18 +63,19 @@ What's left:
 - treat both files as already copied: GitHub counted clones from 17 different
   sources in the two weeks before the cleanup.
 
-**2. Make suggestion errors visible.** The model writes clean,
-plausible-looking text, which is exactly why its changes are hard to spot. On
-this run, the one note page I compared with its image had a changed number.
-Ideas, cheapest first:
+**2. Make suggestion errors visible. Done after this report's test run.**
+`--suggest-dir` now writes `review.html`, which shows each page image beside
+its suggestion and highlights lines whose digits or comparison signs the Vision
+draft lacks. Run it again on an existing folder to get the file without using
+the model. On the 58 unreviewed pages of the Goodnotes export it highlights 249 of
+1,118 lines (22%), including the four errors confirmed against page images: `1/2` changed to
+`1/4` (page 30), `P(A_1|A_2)` swapped (page 16), and a wrong total and extra
+factors (page 12). `dev` and `sanitized` each pass 196/196. The formula
+benchmark wasn't rerun, because the prompt and recognition didn't change.
 
-- In `--suggest-dir`, flag lines where the numbers and symbols differ from the
-  Vision draft. Vision misreads letters, but it rarely invents a fraction.
-- Write a `review.html` that shows each image beside its suggestion, with
-  flagged lines highlighted. That's faster than opening `.png` and `.txt`
-  pairs.
-- Prompt work, scored on the formula benchmark: keep the `p_X(2) = 1/2` page as
-  a regression case.
+Still open: changed words and letters, a wrong `1`, and missing lines are not
+highlighted. Prompt work, scored on the formula benchmark, could reduce the
+errors themselves; keep page 30 as a regression case.
 
 **3. Handle blank pages.** This is the previous report's item 2, and it got
 worse:
@@ -149,7 +151,7 @@ $KC import --handwritten "My Notes.pdf"      # typed PDFs/.md/.txt: no flag
 $KC extract SRC_ID                           # exit 4 can just be a blank page
 $KC review extraction SRC_ID --export-dir my-notes-review
 $KC review extraction SRC_ID --suggest-dir my-notes-review   # about 22-27 s a page
-# Compare each page-NNNN.suggested.txt with page-NNNN.png, especially numbers.
+# Open my-notes-review/review.html. Check highlighted lines first, then the rest.
 # Don't accept a blank page's "[illegible]". Edit page-NNNN.txt for the rest.
 $KC review extraction SRC_ID --submit-dir my-notes-review --accept-suggestions 2,3
 $KC compile --concept "Topic" --source SRC_ID

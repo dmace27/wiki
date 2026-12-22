@@ -700,14 +700,22 @@ nlohmann::json batch_submit_json(const kc::domain::SourceId& source_id,
 }
 
 /// Report every page's suggestion, including those saved beside failures.
+/// `review_path` is empty when no page has a suggestion to check.
 nlohmann::json batch_suggest_json(const kc::domain::SourceId& source_id, const std::string& model,
+                                  const std::optional<std::string>& review_path,
                                   const std::vector<kc::review::PageSuggestionResult>& results) {
   auto pages = nlohmann::json::array();
   bool failed = false;
   for (const auto& page : results) {
     nlohmann::json item{{"page_number", page.page_number},
                         {"outcome", kc::review::to_string(page.outcome)}};
-    if (page.text_path) item["text_path"] = kc::domain::path_to_utf8(*page.text_path);
+    if (page.text_path) {
+      item["text_path"] = kc::domain::path_to_utf8(*page.text_path);
+      item["flags"] = nlohmann::json::array();
+      for (const auto& flag : page.flags) {
+        item["flags"].push_back({{"line", flag.line}, {"unmatched", flag.unmatched}});
+      }
+    }
     if (page.error) item["error"] = *page.error;
     failed = failed || page.outcome == kc::review::SuggestionOutcome::failed ||
              page.outcome == kc::review::SuggestionOutcome::not_attempted;
@@ -716,7 +724,11 @@ nlohmann::json batch_suggest_json(const kc::domain::SourceId& source_id, const s
   nlohmann::json document{
       {"ok", !failed},
       {"command", "review extraction"},
-      {"result", {{"source_id", source_id.value}, {"model", model}, {"pages", std::move(pages)}}}};
+      {"result",
+       {{"source_id", source_id.value},
+        {"model", model},
+        {"review_path", review_path ? nlohmann::json(*review_path) : nlohmann::json(nullptr)},
+        {"pages", std::move(pages)}}}};
   if (failed) {
     document["error"] = {{"code", "batch_incomplete"},
                          {"message", "One or more pages have no suggestion; see result.pages. "
@@ -1505,28 +1517,36 @@ int main(const int argc, char** argv) {
                 std::cerr << "kc review extraction: page " << page.page_number << ": "
                           << *page.error << '\n';
               } else if (!quiet && page.outcome == kc::review::SuggestionOutcome::suggested) {
-                std::cerr << "page " << page.page_number << " suggested\n";
+                std::cerr << "page " << page.page_number << " suggested, " << page.flags.size()
+                          << " line(s) to check first\n";
               }
             });
         const auto count = [&](const kc::review::SuggestionOutcome outcome) {
           return std::ranges::count(results, outcome, &kc::review::PageSuggestionResult::outcome);
         };
         using Outcome = kc::review::SuggestionOutcome;
+        const auto directory =
+            std::filesystem::absolute(batch_suggest_directory).lexically_normal();
+        std::optional<std::string> review_path;
+        if (count(Outcome::suggested) + count(Outcome::already_suggested) != 0) {
+          review_path = kc::domain::path_to_utf8(directory / kc::review::suggestion_review_name);
+        }
         if (json_output) {
-          std::cout << batch_suggest_json(source_id, suggestion_model, results).dump() << '\n';
+          std::cout << batch_suggest_json(source_id, suggestion_model, review_path, results).dump() << '\n';
         } else if (!quiet) {
           std::cout << count(Outcome::suggested) << " suggested, " << count(Outcome::already_suggested)
                     << " already suggested, " << count(Outcome::not_needed) << " not needed, "
                     << count(Outcome::failed) << " failed, " << count(Outcome::not_attempted)
                     << " not attempted\n";
-          if (count(Outcome::suggested) + count(Outcome::already_suggested) != 0) {
-            std::cout << "Nothing is accepted yet. Compare each page-NNNN.suggested.txt with its "
-                       "page-NNNN.png:\nthe model can silently correct what you wrote. Then accept "
-                       "the pages that match:\n"
+          if (review_path) {
+            std::cout << "Nothing is accepted yet. Open this file to compare each page with its "
+                         "suggestion:\n"
+                    << *review_path
+                    << "\nThe model can silently correct what you wrote. Check highlighted lines "
+                       "first, but\nread the others too. Then accept the pages that match:\n"
                     << project_command(project) << " review extraction " << source_id.value
                     << " --submit-dir "
-                    << terminal_argument(kc::domain::path_to_utf8(
-                           std::filesystem::absolute(batch_suggest_directory).lexically_normal()))
+                    << terminal_argument(kc::domain::path_to_utf8(directory))
                     << " --accept-suggestions PAGE,PAGE\n";
           }
         }

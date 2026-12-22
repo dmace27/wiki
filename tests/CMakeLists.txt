@@ -23,6 +23,7 @@ add_executable(kc_tests
   unit/proposal_validator_tests.cpp
   unit/schema_fixture_tests.cpp
   unit/sha256_tests.cpp
+  unit/suggestion_check_tests.cpp
 )
 
 target_link_libraries(

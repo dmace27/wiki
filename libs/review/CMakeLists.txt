@@ -3,6 +3,7 @@
 add_library(kc_review STATIC
   src/batch_correction.cpp
   src/review_service.cpp
+  src/suggestion_check.cpp
 )
 
 add_library(kc::review ALIAS kc_review)
