@@ -1,5 +1,6 @@
 #pragma once
 
+#include "kc/domain/types.hpp"
 #include "kc/models/language_model.hpp"
 
 #include <string>
@@ -11,9 +12,10 @@ namespace kc::models {
 /// apart. Change it whenever the prompt in `page_transcription.cpp` changes.
 inline constexpr std::string_view page_transcription_prompt_version = "page-transcription-v1";
 
-/// Local vision model used for suggestions unless the caller names another.
-/// It is separate from the `kc.json` model, which only has to handle text.
-inline constexpr std::string_view default_page_transcription_model = "qwen3.8:27b";
+/// Local vision model used for suggestions when `kc.json` names none. Projects
+/// set `providers.llm.ollama.vision_model` to choose another.
+inline constexpr std::string_view default_page_transcription_model =
+    domain::default_ollama_vision_model;
 
 /// Suggest a transcription of one handwritten page from its PNG bytes.
 ///

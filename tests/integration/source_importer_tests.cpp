@@ -351,3 +351,32 @@ TEST_CASE("handwritten imports accept only PDFs and hold already extracted pages
   write_file(pdf, "%PDF fixture, revised");
   CHECK(importer.import_file(pdf, {.source_id = plain.source.source_id}).source.handwritten);
 }
+
+TEST_CASE("a PDF from a handwriting app suggests --handwritten without marking it",
+          "[handwritten][pdf-producer]") {
+  kc::test::TemporaryDirectory temporary;
+  const auto root = temporary.path() / "project";
+  static_cast<void>(kc::storage::initialize_project(init_options(root)));
+  const auto notes = temporary.path() / "notes.pdf";
+  const auto typed = temporary.path() / "typed.pdf";
+  write_file(notes, "%PDF-1.3\n<< /Producer (iOS Version 26.6.2 \\(Build 23G90\\) Quartz "
+                    "PDFContext) >>\n%%EOF\n");
+  write_file(typed, "%PDF-1.5\n<< /Producer (pdfTeX-1.40.26) >>\n%%EOF\n");
+  kc::source_import::SourceImporter importer(root);
+
+  const auto imported = importer.import_file(notes);
+  CHECK(imported.handwriting_app_producer ==
+        "iOS Version 26.6.2 (Build 23G90) Quartz PDFContext");
+  // Trust is never changed automatically.
+  CHECK_FALSE(imported.source.handwritten);
+  CHECK_FALSE(importer.import_file(typed).handwriting_app_producer);
+
+  // Repeating the import still warns until the user marks the source.
+  CHECK(importer.import_file(notes, {.source_id = imported.source.source_id})
+            .handwriting_app_producer);
+  const auto marked =
+      importer.import_file(notes, {.source_id = imported.source.source_id, .handwritten = true});
+  CHECK(marked.source.handwritten);
+  CHECK_FALSE(marked.handwriting_app_producer);
+  CHECK_FALSE(importer.import_files({notes}, true).front().result->handwriting_app_producer);
+}

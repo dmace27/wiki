@@ -8,6 +8,7 @@
 #include "kc/review/review_service.hpp"
 #include "kc/storage/database.hpp"
 #include "kc/storage/project_initializer.hpp"
+#include "kc/vault/maintenance.hpp"
 #include "kc/vault/vault_writer.hpp"
 #include "../test_support.hpp"
 #include "../contract_cases.hpp"
@@ -309,6 +310,20 @@ TEST_CASE("unreviewed OCR cannot reach the model") {
     FAIL("expected unreviewed OCR to produce no eligible evidence");
   } catch (const kc::compiler::CompilerError& error) {
     CHECK(error.kind() == kc::compiler::CompilerErrorKind::no_evidence);
+    // --source was given, so the message names the real cause and the fix.
+    const std::string message = error.what();
+    CHECK(message.find("1 matching page(s) are waiting for review") != std::string::npos);
+    CHECK(message.find("kc review extraction " + imported.source.source_id.value +
+                       " --export-dir DIR") != std::string::npos);
+    CHECK(message.find("pass --source") == std::string::npos);
+  }
+  // Without --source, a page counts as waiting only if its text matches.
+  try {
+    static_cast<void>(compiler.compile({.concept_title = "Bayes Rule"}));
+    FAIL("expected no evidence");
+  } catch (const kc::compiler::CompilerError& error) {
+    CHECK(std::string(error.what()).find("waiting for review") == std::string::npos);
+    CHECK(std::string(error.what()).find("pass --source") != std::string::npos);
   }
   CHECK(state->prompts.empty());
   CHECK(database.scalar_integer("SELECT COUNT(*) FROM model_runs") == 0);
@@ -1302,4 +1317,104 @@ TEST_CASE("a second article links to the first by its exact title") {
                      "[[Conditional Probability|conditional probability]]. [^") !=
         std::string::npos);
   CHECK(content.find("- [[Conditional Probability]] — It reverses one. [^") != std::string::npos);
+}
+
+TEST_CASE("links, math, source copies, and vault maintenance work together", "[vault-maintenance]") {
+  kc::test::TemporaryDirectory temporary;
+  const auto root = temporary.path() / "project";
+  const auto initialized = kc::storage::initialize_project(init_options(root));
+  const auto imported = import_and_extract(
+      root, temporary.path() / "notes.md",
+      "Conditional probability divides by P(B).\n\n"
+      "Bayes' rule inverts the conditioning formula.\n");
+  kc::storage::Database database(initialized.state_path);
+  auto state = std::make_shared<ModelState>();
+  kc::compiler::Compiler compiler(root, std::make_unique<StaticLanguageModel>(state));
+  kc::vault::VaultWriter writer(root);
+  kc::vault::VaultMaintenance maintenance(root);
+  const auto compile_and_apply = [&](const std::string& title, const nlohmann::json& response) {
+    state->response = response.dump();
+    const auto compiled = compiler.compile(
+        {.concept_title = title, .source_ids = {imported.source.source_id}});
+    kc::test::approve_preview(writer, compiled.proposal_id);
+    return writer.apply(compiled.proposal_id);
+  };
+
+  auto first = create_proposal("Conditional Probability", "conditional-probability");
+  first["related_concepts"] = nlohmann::json::array();
+  const auto created = compile_and_apply("Conditional Probability", first);
+
+  // The user adds an alias and a note, and moves the article to a folder.
+  auto edited = read_article(root / created.vault_path);
+  const std::string no_aliases = "aliases: []";
+  REQUIRE(edited.find(no_aliases) != std::string::npos);
+  edited.replace(edited.find(no_aliases), no_aliases.size(),
+                 "aliases:\n  - \"Conditioning Formula\"");
+  edited += "\nMy own note.\n";
+  const std::filesystem::path moved = "vault/Probability/Conditional Probability.md";
+  std::filesystem::create_directories((root / moved).parent_path());
+  std::filesystem::remove(root / created.vault_path);
+  write_file(root / moved, edited);
+  const auto reindexed = maintenance.reindex();
+  CHECK(reindexed.skipped.empty());
+  REQUIRE(reindexed.moved.size() == 1U);
+  CHECK(reindexed.moved.front().to == moved);
+
+  // The reindexed alias, named only in the cited quote, links the next article.
+  auto second = create_proposal("Bayes' Rule", "bayes-rule");
+  auto& block = second["sections"][0]["blocks"][0];
+  block["text"] = "Bayes' rule (1763) turns a *conditional probability* into "
+                  "$P(A \\mid B) = \\frac{P(B \\mid A) P(A)}{P(B)}$, so order matters.";
+  block["citations"] = nlohmann::json::array({2});
+  second["related_concepts"] = nlohmann::json::array();
+  const auto linked = compile_and_apply("Bayes' Rule", second);
+  CHECK(state->prompts.back().find(
+            R"({"aliases":["Conditioning Formula"],"title":"Conditional Probability"})") !=
+        std::string::npos);
+  const auto content = read_article(root / linked.vault_path);
+  CHECK(content.find("Bayes' rule (1763) turns a "
+                     "*[[Conditional Probability|conditional probability]]* into "
+                     "$P(A \\mid B) = \\frac{P(B \\mid A) P(A)}{P(B)}$, so order matters. [^") !=
+        std::string::npos);
+  CHECK(content.find("## Related concepts\n\n- [[Conditional Probability]] [^") !=
+        std::string::npos);
+  CHECK(content.find("](_sources/notes%20%28") != std::string::npos);
+
+  // Search holds the displayed words, never link syntax, and keeps the math.
+  const auto indexed = [&] {
+    return database.scalar_text("SELECT body FROM article_fts WHERE article_id = '" +
+                                linked.article_id.value + "'");
+  };
+  const auto body = indexed();
+  CHECK(body.find("turns a conditional probability into $P(A \\mid B) = \\frac{") !=
+        std::string::npos);
+  CHECK(body.find("[[") == std::string::npos);
+
+  // An update follows the moved file, links back, and keeps the user's edits.
+  auto update = first;
+  update["operation"] = "update_article";
+  update["article"]["article_id"] = created.article_id.value;
+  update["sections"][0]["blocks"][0]["text"] = "Bayes' rule inverts $P(A \\mid B)$.";
+  update["related_concepts"] = nlohmann::json::array(
+      {{{"title", "Bayes Rule"}, {"reason", "It inverts $P(A \\mid B)$."},
+        {"citations", nlohmann::json::array({2})}}});
+  const auto updated = compile_and_apply("Conditional Probability", update);
+  CHECK(updated.vault_path == moved);
+  const auto updated_content = read_article(root / moved);
+  CHECK(updated_content.find("[[Bayes' Rule|Bayes' rule]] inverts $P(A \\mid B)$. [^") !=
+        std::string::npos);
+  CHECK(updated_content.find("[[Bayes' Rule]] — It inverts $P(A \\mid B)$. [^") !=
+        std::string::npos);
+  CHECK(updated_content.find("Conditioning Formula") != std::string::npos);
+  CHECK(updated_content.ends_with("\nMy own note.\n"));
+
+  // Both articles share one source copy, and rebuilding search changes nothing.
+  const auto report = maintenance.check();
+  CHECK(report.articles_checked == 2U);
+  CHECK(report.issues.empty());
+  CHECK(report.source_copies.files == 1U);
+  CHECK(report.source_copies.unlinked.empty());
+  CHECK(maintenance.reindex().reindexed == 2U);
+  CHECK(indexed() == body);
+  CHECK(maintenance.check().issues.empty());
 }

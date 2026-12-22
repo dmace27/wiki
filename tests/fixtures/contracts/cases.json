@@ -3788,6 +3788,45 @@
     "runtime_valid": false
   },
   {
+    "name": "project_config with /providers/llm/ollama/vision_model",
+    "contract": "project_config",
+    "patches": [
+      {
+        "op": "add",
+        "path": "/providers/llm/ollama/vision_model",
+        "value": "llava:13b"
+      }
+    ],
+    "schema_valid": true,
+    "runtime_valid": true
+  },
+  {
+    "name": "project_config empty /providers/llm/ollama/vision_model",
+    "contract": "project_config",
+    "patches": [
+      {
+        "op": "add",
+        "path": "/providers/llm/ollama/vision_model",
+        "value": ""
+      }
+    ],
+    "schema_valid": false,
+    "runtime_valid": false
+  },
+  {
+    "name": "project_config numeric /providers/llm/ollama/vision_model",
+    "contract": "project_config",
+    "patches": [
+      {
+        "op": "add",
+        "path": "/providers/llm/ollama/vision_model",
+        "value": 12
+      }
+    ],
+    "schema_valid": false,
+    "runtime_valid": false
+  },
+  {
     "name": "project_config missing /providers/llm/ollama/timeout_seconds",
     "contract": "project_config",
     "patches": [

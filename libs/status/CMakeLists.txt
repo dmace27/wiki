@@ -22,6 +22,7 @@ target_link_libraries(
     kc::extraction
     kc::models
   PRIVATE
+    kc::review
     kc::storage
     nlohmann_json::nlohmann_json
     unofficial::sqlite3::sqlite3

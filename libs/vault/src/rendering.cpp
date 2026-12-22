@@ -25,6 +25,8 @@ citation_references(const std::vector<domain::Citation> &citations) {
   return rendered;
 }
 
+}  // namespace
+
 std::string encode_markdown_url(const std::string_view value) {
   constexpr std::string_view hexadecimal = "0123456789ABCDEF";
   std::string encoded;
@@ -43,6 +45,12 @@ std::string encode_markdown_url(const std::string_view value) {
   }
   return encoded;
 }
+
+std::string source_link_target(const std::filesystem::path& vault_relative_path) {
+  return encode_markdown_url(domain::path_to_utf8(vault_relative_path));
+}
+
+namespace {
 
 /// JSON double-quoted strings are YAML-compatible and retain string types,
 /// including empty, boolean-looking, null-looking, and numeric-looking values.
@@ -69,6 +77,8 @@ bool yaml_string(const YAML::Node& value) {
       std::regex::icase);
   return !value.Scalar().empty() && !std::regex_match(value.Scalar(), typed);
 }
+
+}  // namespace
 
 /// Read effective user-owned aliases from the final article, without rewriting
 /// frontmatter. Legacy `aliases:` null is treated as an empty list. Ambiguous
@@ -151,6 +161,8 @@ std::vector<std::string> article_aliases(const std::string& content,
     throw VaultError(VaultErrorKind::validation_failed, error.what());
   }
 }
+
+namespace {
 
 /// Turns the first mention of each related concept in generated prose into a
 /// wiki link. Links come only from the proposal's own related concepts, so the
@@ -257,8 +269,7 @@ std::string render_managed_content(const domain::ArticleProposal &proposal,
     if (source.source_kind == domain::SourceKind::pdf) {
       label += ", p. " + std::to_string(source.page_number);
     }
-    auto target =
-        encode_markdown_url(domain::path_to_utf8(source.vault_source_path));
+    auto target = source_link_target(source.vault_source_path);
     if (source.source_kind == domain::SourceKind::pdf) {
       target += "#page=" + std::to_string(source.page_number);
     }

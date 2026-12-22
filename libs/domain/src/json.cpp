@@ -183,10 +183,15 @@ void from_json(const Json& document, ProjectConfig& value) {
   require_keys(llm, {"default", "ollama"}, {}, "/providers/llm");
   value.providers.llm.default_provider = llm.at("default").get<std::string>();
   const auto& ollama = llm.at("ollama");
-  require_keys(ollama, {"base_url", "model", "timeout_seconds"}, {}, "/providers/llm/ollama");
+  // `vision_model` is optional so that older project files stay valid.
+  require_keys(ollama, {"base_url", "model", "timeout_seconds"}, {"vision_model"},
+               "/providers/llm/ollama");
   value.providers.llm.ollama.base_url = ollama.at("base_url").get<std::string>();
   value.providers.llm.ollama.model = ollama.at("model").get<std::string>();
   value.providers.llm.ollama.timeout_seconds = read_unsigned<std::uint32_t>(ollama.at("timeout_seconds"), "/providers/llm/ollama/timeout_seconds", max_timeout_seconds);
+  value.providers.llm.ollama.vision_model =
+      ollama.contains("vision_model") ? ollama.at("vision_model").get<std::string>()
+                                      : std::string(default_ollama_vision_model);
 
   const auto& ocr = providers.at("ocr");
   require_keys(ocr, {"default", "language"}, {}, "/providers/ocr");
@@ -215,7 +220,8 @@ void to_json(Json& document, const ProjectConfig& value) {
           {"ollama",
            {{"base_url", value.providers.llm.ollama.base_url},
             {"model", value.providers.llm.ollama.model},
-            {"timeout_seconds", value.providers.llm.ollama.timeout_seconds}}}}},
+            {"timeout_seconds", value.providers.llm.ollama.timeout_seconds},
+            {"vision_model", value.providers.llm.ollama.vision_model}}}}},
         {"ocr",
          {{"default", value.providers.ocr.default_provider},
           {"language", value.providers.ocr.language}}}}}};

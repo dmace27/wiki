@@ -190,6 +190,14 @@ cmake --build --preset dev --target formula_page_model
   --command "$PWD/build/dev/tests/formula_page_model" qwen3.8:27b
 ```
 
+A rerun on December 22, 2026, after `--retry-failed` adopted the extraction OCR
+decision and the vision model became configurable, gave the same scores for
+the Vision, Tesseract, and `qwen3.8:27b` rows. Recognition took 3.76 s, 1.56 s,
+and 88.33 s (Python 3.14.5; the slowest model crop took 6.91 s). The model name
+came from `providers.llm.ollama.vision_model` in a new project's `kc.json`.
+These runs measure the engines on crops. They do not run `kc extract`, so the
+choice between OCR text and `blank` is covered by the extractor tests instead.
+
 # Historical Goodnotes pilot
 
 UniMERNet Tiny recovered fraction and summation structure on the four

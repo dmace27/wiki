@@ -1,5 +1,5 @@
 # Build the user-facing `kc` command from its single entry point.
-add_executable(kc main.cpp)
+add_executable(kc main.cpp vault_commands.cpp)
 
 target_link_libraries(
   kc

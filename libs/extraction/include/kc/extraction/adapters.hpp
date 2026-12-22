@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -31,6 +32,16 @@ struct OcrResult {
   std::string error_message;
 };
 
+/// Status a command runner returns when it stopped a program that ran longer
+/// than its time limit. Real exit statuses are never negative.
+inline constexpr int command_timed_out_status = -1;
+
+/// Time limit for one per-page child process (`pdftotext`, `tesseract`).
+inline constexpr std::chrono::seconds default_page_command_timeout{120};
+
+/// Time limit for `pdftoppm`, which renders every page of a PDF in one run.
+inline constexpr std::chrono::seconds default_render_command_timeout{1800};
+
 /// Executes one local program without passing arguments through a shell.
 ///
 /// Keeping process execution injectable lets adapter behavior be tested
@@ -38,9 +49,20 @@ struct OcrResult {
 class CommandRunner {
  public:
   virtual ~CommandRunner() = default;
+  /// Run until the program exits, with no time limit.
   [[nodiscard]] virtual int run(
       std::string_view executable,
       const std::vector<std::string>& arguments) = 0;
+
+  /// Run with a time limit. A runner that stops the program at the limit
+  /// returns `command_timed_out_status`. The default ignores the limit, which
+  /// suits test doubles that never block.
+  [[nodiscard]] virtual int run_with_timeout(
+      std::string_view executable,
+      const std::vector<std::string>& arguments,
+      [[maybe_unused]] std::chrono::seconds timeout) {
+    return run(executable, arguments);
+  }
 };
 
 /// Production command runner backed by direct OS process creation.
@@ -49,6 +71,21 @@ class LocalCommandRunner final : public CommandRunner {
   [[nodiscard]] int run(
       std::string_view executable,
       const std::vector<std::string>& arguments) override;
+
+  /// On POSIX systems the program is killed with SIGKILL once `timeout`
+  /// passes, and the call returns `command_timed_out_status`. A zero timeout
+  /// means no limit. Windows builds do not enforce the limit.
+  [[nodiscard]] int run_with_timeout(
+      std::string_view executable,
+      const std::vector<std::string>& arguments,
+      std::chrono::seconds timeout) override;
+};
+
+/// Time limits for the Poppler programs. A stuck `pdftoppm` fails the whole
+/// extraction with an error; a stuck `pdftotext` makes that page use OCR.
+struct PopplerTimeouts {
+  std::chrono::seconds render{default_render_command_timeout};
+  std::chrono::seconds page_text{default_page_command_timeout};
 };
 
 /// Pluggable PDF text and rendering boundary.
@@ -87,7 +124,8 @@ class PopplerPdfAdapter final : public PdfAdapter {
       std::shared_ptr<CommandRunner> command_runner =
           std::make_shared<LocalCommandRunner>(),
       std::string renderer_executable = "pdftoppm",
-      std::string text_executable = "pdftotext");
+      std::string text_executable = "pdftotext",
+      PopplerTimeouts timeouts = {});
 
   [[nodiscard]] std::string_view name() const noexcept override;
   [[nodiscard]] std::vector<RenderedPage> render_pages(
@@ -102,16 +140,19 @@ class PopplerPdfAdapter final : public PdfAdapter {
   std::shared_ptr<CommandRunner> command_runner_;
   std::string renderer_executable_;
   std::string text_executable_;
+  PopplerTimeouts timeouts_;
 };
 
 /// Local typed-document OCR adapter using the Tesseract command-line program.
+/// A run longer than `timeout` fails that page with a timeout message.
 class TesseractOcrProvider final : public OcrProvider {
  public:
   explicit TesseractOcrProvider(
       std::string language,
       std::shared_ptr<CommandRunner> command_runner =
           std::make_shared<LocalCommandRunner>(),
-      std::string executable = "tesseract");
+      std::string executable = "tesseract",
+      std::chrono::seconds timeout = default_page_command_timeout);
 
   [[nodiscard]] std::string_view name() const noexcept override;
   [[nodiscard]] OcrResult recognize(
@@ -121,6 +162,7 @@ class TesseractOcrProvider final : public OcrProvider {
   std::string language_;
   std::shared_ptr<CommandRunner> command_runner_;
   std::string executable_;
+  std::chrono::seconds timeout_;
 };
 
 /// Select one explicitly configured local engine. Unavailable and unknown

@@ -26,7 +26,8 @@ rule, also included in the model prompt. Edit aliases in Obsidian or the Markdow
 file to change them. At each successful apply, the writer parses the completed
 article with yaml-cpp and indexes its effective aliases, rather than the update
 proposal's suggestions. Thus Obsidian and the CLI see the same alias list.
-Manual changes between applications are not automatically reindexed.
+Manual changes between applications are not automatically reindexed; run
+`kc vault reindex` to index them ([vault maintenance](VAULT_MAINTENANCE.md)).
 
 Aliases must be a sequence of nonempty, single-line YAML strings. Ordinary
 legacy plain aliases such as `Markov chain` remain accepted. Quote values that
@@ -144,8 +145,9 @@ frontmatter, HTML comments (including the ownership markers), footnote
 references and definitions, block markers, wiki-link and link targets,
 emphasis markers, and escape backslashes are removed, and math is kept as
 written. Title and aliases are indexed in their own columns. Apply, restore,
-and migration 012 all use the same conversion, `domain::searchable_text`, which
-a future vault reindex should reuse. Projects indexed by older releases are
+migration 012, and `kc vault reindex` all use the same conversion,
+`domain::searchable_text`, and `kc vault check` compares stored entries against
+it. Projects indexed by older releases are
 upgraded by `kc init` (see [state database](STATE_DATABASE.md)); until then,
 `kc doctor` reports the schema as out of date and their entries still match
 raw Markdown, including frontmatter.

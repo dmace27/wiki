@@ -179,6 +179,14 @@ because new articles are named `<title>.md`. Links into an existing article
 are not added retroactively: the earlier article links back after its next
 update, and Obsidian's backlinks pane shows the reverse link meanwhile.
 
+**Moved and renamed files.** Links use the article's title, not its path, so
+moving an article to another vault folder keeps them working. Run
+[`kc vault reindex`](VAULT_MAINTENANCE.md) afterwards; it also makes aliases
+edited in Obsidian available to later compiles. Do not rename an article's
+file: new `[[Title]]` links would not find it, and Obsidian's automatic link
+updates would edit other articles' managed sections, which
+`kc vault check` reports as `managed_section_changed`.
+
 ## Existing projects
 
 No schema migration is needed for the rejection policy. Existing schema-3

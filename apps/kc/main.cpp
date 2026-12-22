@@ -14,6 +14,7 @@
 #include "kc/storage/project_initializer.hpp"
 #include "kc/vault/vault_writer.hpp"
 #include "kc/vault/preview.hpp"
+#include "vault_commands.hpp"
 
 #include <CLI/CLI.hpp>
 #include <nlohmann/json.hpp>
@@ -124,7 +125,10 @@ nlohmann::json import_results_json(
         {"source_created", result.source_created},
         {"version_created", result.version_created},
         {"deduplicated", result.deduplicated},
-        {"restored", result.restored}};
+        {"restored", result.restored},
+        {"handwriting_app_producer", result.handwriting_app_producer
+                                         ? nlohmann::json(*result.handwriting_app_producer)
+                                         : nlohmann::json(nullptr)}};
     imported.push_back(item);
     files.push_back({{"input_path", file.input_path.generic_string()},
                      {"ok", true}, {"result", std::move(item)}});
@@ -173,6 +177,7 @@ nlohmann::json extraction_success_json(
                        : nlohmann::json(result.run_id.value)},
         {"page_count", result.pages.size()},
         {"failed_pages", result.failed_pages},
+        {"retried_pages", result.retried_pages},
         {"reused", result.reused},
         {"pages", std::move(pages)}}}};
 }
@@ -191,6 +196,7 @@ nlohmann::json extraction_failure_json(
         {"source_id", result.source_id.value},
         {"source_version_id", result.source_version_id.value},
         {"failed_pages", result.failed_pages},
+        {"retried_pages", result.retried_pages},
         {"page_count", result.pages.size()}}}};
 }
 
@@ -791,7 +797,19 @@ nlohmann::json status_success_json(const kc::status::ProjectStatus& status) {
                     {"ready", source.ready_pages},
                     {"pending_review", source.pending_review_pages},
                     {"failed", source.failed_pages},
-                    {"blank", source.blank_pages}}}});
+                    {"blank", source.blank_pages}}},
+         {"review_folder",
+          source.review_folder
+              ? nlohmann::json{{"directory",
+                                kc::domain::path_to_utf8(source.review_folder->directory)},
+                               {"pending_pages", source.review_folder->pending_pages},
+                               {"pages_without_suggestion",
+                                source.review_folder->pages_without_suggestion}}
+              : nlohmann::json(nullptr)},
+         {"next_command", [&source] {
+            const auto next = kc::status::next_command(source);
+            return next ? nlohmann::json(*next) : nlohmann::json(nullptr);
+          }()}});
   }
   auto open = nlohmann::json::array();
   for (const auto& proposal : status.open_proposals) {
@@ -826,17 +844,6 @@ nlohmann::json status_success_json(const kc::status::ProjectStatus& status) {
                           {"running_extractions", status.recovery.running_extractions}}}}}};
 }
 
-/// Suggest the one command that moves a source forward, if any.
-std::optional<std::string> source_next_step(const kc::status::SourceSummary& source) {
-  if (!source.extraction_status || source.page_count == 0U) {
-    return "kc extract " + source.source_id.value;
-  }
-  if (source.pending_review_pages != 0U) {
-    return "kc review extraction " + source.source_id.value + " --export-dir DIR";
-  }
-  return std::nullopt;
-}
-
 /// Human-readable `kc status`: sources first, since their IDs drive every
 /// other command, then proposals awaiting a decision, articles, and recovery.
 void print_status(const kc::status::ProjectStatus& status) {
@@ -863,7 +870,13 @@ void print_status(const kc::status::ProjectStatus& status) {
       }
     }
     std::cout << '\n';
-    if (const auto next = source_next_step(source)) std::cout << "    next: " << *next << '\n';
+    if (const auto next = kc::status::next_command(source)) std::cout << "    next: " << *next << '\n';
+    if (source.failed_pages != 0U) {
+      // Pages that failed before blank pages had their own status may only
+      // need a recheck, which keeps every reviewed page.
+      std::cout << "    failed pages: recheck them with kc extract " << source.source_id.value
+                << " --retry-failed\n";
+    }
   }
 
   const auto& counts = status.proposals;
@@ -978,8 +991,13 @@ int main(const int argc, char** argv) {
   kc::extraction::ExtractionOcrOverride ocr_override;
   extract_command->add_option("SOURCE_ID", extract_source_id, "Imported source ID")
       ->required();
-  extract_command->add_flag(
+  auto* force_option = extract_command->add_flag(
       "--force", force_extraction, "Replace existing extraction state");
+  bool retry_failed = false;
+  auto* retry_failed_option = extract_command->add_flag(
+      "--retry-failed", retry_failed,
+      "Recheck only failed pages (blank, or readable by OCR now); reviewed pages are kept");
+  retry_failed_option->excludes(force_option);
   auto* all_review_pages = extract_command->add_flag(
       "--require-review", review_override.all_pages,
       "Require manual review of extracted text for the entire PDF");
@@ -988,7 +1006,8 @@ int main(const int argc, char** argv) {
       "Require manual review for this physical PDF page (repeatable)")
       ->type_size(1)
       ->check(CLI::PositiveNumber)
-      ->excludes(all_review_pages);
+      ->excludes(all_review_pages)
+      ->excludes(retry_failed_option);
   auto* all_ocr_pages = extract_command->add_flag(
       "--ocr-all", ocr_override.all_pages,
       "Bypass embedded text and use the configured OCR provider on all PDF pages");
@@ -997,7 +1016,10 @@ int main(const int argc, char** argv) {
       "Bypass embedded text and use OCR on this physical PDF page (repeatable)")
       ->type_size(1)
       ->check(CLI::PositiveNumber)
-      ->excludes(all_ocr_pages);
+      ->excludes(all_ocr_pages)
+      ->excludes(retry_failed_option);
+  // Overrides change how every page is extracted, so they need --force.
+  retry_failed_option->excludes(all_review_pages)->excludes(all_ocr_pages);
 
   auto* compile_command = app.add_subcommand(
       "compile", "Select evidence and create a validated pending proposal");
@@ -1085,15 +1107,18 @@ int main(const int argc, char** argv) {
       "With --submit-dir, accept the suggestions you checked on these pages (such as 14,16)")
       ->delimiter(',')->allow_extra_args(false)->needs(batch_submit_option);
   std::filesystem::path batch_suggest_directory;
-  std::string suggestion_model{kc::models::default_page_transcription_model};
+  // Empty means "use providers.llm.ollama.vision_model from kc.json".
+  std::string suggestion_model;
   auto* batch_suggest_option = review_extraction_command->add_option(
       "--suggest-dir", batch_suggest_directory,
       "Write a local vision model's transcription beside each draft of an exported folder");
   batch_suggest_option->excludes(review_page_option)->excludes(batch_export_option)
       ->excludes(batch_submit_option);
   review_extraction_command->add_option(
-      "--suggest-model", suggestion_model, "Ollama vision model for --suggest-dir")
-      ->capture_default_str()->needs(batch_suggest_option);
+      "--suggest-model", suggestion_model,
+      "Ollama vision model for --suggest-dir (default: providers.llm.ollama.vision_model "
+      "in kc.json, or " + std::string(kc::models::default_page_transcription_model) + ")")
+      ->needs(batch_suggest_option);
 
   auto* proposal_command =
       app.add_subcommand("proposal", "Review immutable article proposals");
@@ -1180,6 +1205,16 @@ int main(const int argc, char** argv) {
   recover_command->fallthrough();
   bool keep_user_file = false;
   recover_command->add_flag("--keep-user-file",keep_user_file,"Archive interrupted journal, preserve current user bytes and retain recovery artifacts");
+
+  auto* vault_command = app.add_subcommand("vault", "Check the vault or rebuild its search index");
+  vault_command->fallthrough();
+  vault_command->require_subcommand(1);
+  auto* vault_check_command = vault_command->add_subcommand(
+      "check", "Report missing, moved, or edited articles, broken source links, and source disk use");
+  vault_check_command->fallthrough();
+  auto* vault_reindex_command = vault_command->add_subcommand(
+      "reindex", "Rebuild search from the current article files and record moved articles");
+  vault_reindex_command->fallthrough();
 
   auto* search_command = app.add_subcommand(
       "search", "Search generated article titles, aliases, and body text");
@@ -1366,6 +1401,18 @@ int main(const int argc, char** argv) {
             }
             std::cout << '\n';
           }
+          if (!file.failure && !quiet && file.result->handwriting_app_producer) {
+            // Only a hint: typed PDFs from an iPad have the same producer, so
+            // the trust setting is left for the user to change.
+            const auto& result = *file.result;
+            std::cerr << "kc import: warning: " << result.source.display_name
+                      << " was written by \"" << *result.handwriting_app_producer
+                      << "\", as handwriting apps such as Goodnotes do.\n"
+                         "If it is handwritten, mark it so every page is read with handwriting "
+                         "OCR and reviewed:\n  kc import --handwritten --source "
+                      << result.source.source_id.value << ' '
+                      << terminal_argument(kc::domain::path_to_utf8(file.input_path)) << '\n';
+          }
         }
       }
       return exit_code;
@@ -1409,8 +1456,15 @@ int main(const int argc, char** argv) {
       }
 
       kc::extraction::Extractor extractor(project);
-      const auto result = extractor.extract(
-          kc::domain::SourceId{extract_source_id}, force_extraction, review_override, ocr_override);
+      const kc::domain::SourceId extract_source{extract_source_id};
+      const auto result =
+          retry_failed ? extractor.retry_failed_pages(extract_source)
+                       : extractor.extract(extract_source, force_extraction, review_override,
+                                           ocr_override);
+      if (!json_output && !quiet && retry_failed && !result.reused) {
+        std::cout << "Rechecked " << result.retried_pages << " failed page(s); "
+                  << result.retried_pages - result.failed_pages << " no longer failed.\n";
+      }
       if (!json_output && !quiet) {
         const auto pending = std::ranges::count_if(result.pages, [](const auto& page) {
           return kc::domain::needs_extraction_review(page.text_status, page.require_review);
@@ -1430,6 +1484,12 @@ int main(const int argc, char** argv) {
           std::cerr << "kc extract: " << result.failed_pages
                     << " page(s) failed OCR; failed page state was retained\n";
           if (!result.ocr_error.empty()) std::cerr << result.ocr_error << '\n';
+          if (!retry_failed) {
+            std::cerr << "To recheck only those pages, keeping reviewed ones, run: kc extract "
+                      << result.source_id.value << " --retry-failed\n";
+          }
+          std::cerr << "Or type their text: kc review extraction " << result.source_id.value
+                    << " --export-dir DIR\n";
         }
         return 4;
       }
@@ -1437,9 +1497,12 @@ int main(const int argc, char** argv) {
       if (json_output) {
         std::cout << extraction_success_json(result).dump() << '\n';
       } else if (!quiet) {
-        std::cout << (result.reused ? "Found " : "Extracted ")
-                  << result.pages.size() << " page(s) for "
-                  << result.source_id.value << '\n';
+        if (retry_failed && result.reused) {
+          std::cout << "No failed pages to recheck in " << result.source_id.value << '\n';
+        } else {
+          std::cout << (result.reused ? "Found " : retry_failed ? "Updated " : "Extracted ")
+                    << result.pages.size() << " page(s) for " << result.source_id.value << '\n';
+        }
       }
       return 0;
     } catch (const kc::extraction::ExtractionError& error) {
@@ -1512,6 +1575,7 @@ int main(const int argc, char** argv) {
       }
       if (batch_suggest_option->count() != 0U) {
         auto model_config = reviewer.ollama_config();
+        if (suggestion_model.empty()) suggestion_model = model_config.vision_model;
         model_config.model = suggestion_model;
         kc::models::OllamaLanguageModel model(std::move(model_config));
         // A run takes many minutes, so report each page as it finishes. Use
@@ -1560,7 +1624,8 @@ int main(const int argc, char** argv) {
         if (!json_output) {
           std::cerr << "kc review extraction: run the command again to retry these pages; "
                        "if the model is missing, run: ollama pull "
-                    << suggestion_model << '\n';
+                    << suggestion_model
+                    << " (or set providers.llm.ollama.vision_model in kc.json)\n";
         }
         return 4;
       }
@@ -1936,6 +2001,23 @@ int main(const int argc, char** argv) {
       return vault_exit_code(error.kind());
     } catch (const std::exception& error) {
       if (json_output) std::cout << error_json(command,"state_error",error.what()).dump() << '\n';
+      else std::cerr << "kc " << command << ": " << error.what() << '\n';
+      return 6;
+    }
+  }
+
+  if (*vault_check_command || *vault_reindex_command) {
+    const std::string command = *vault_check_command ? "vault check" : "vault reindex";
+    try {
+      discover_project_if_unspecified(project, *project_option, command);
+      return *vault_check_command ? kc::cli::run_vault_check(project, json_output, quiet)
+                                  : kc::cli::run_vault_reindex(project, json_output, quiet);
+    } catch (const kc::vault::VaultError& error) {
+      if (json_output) std::cout << error_json(command, vault_error_code(error.kind()), error.what()).dump() << '\n';
+      else std::cerr << "kc " << command << ": " << error.what() << '\n';
+      return vault_exit_code(error.kind());
+    } catch (const std::exception& error) {
+      if (json_output) std::cout << error_json(command, "state_error", error.what()).dump() << '\n';
       else std::cerr << "kc " << command << ": " << error.what() << '\n';
       return 6;
     }

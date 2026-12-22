@@ -34,7 +34,8 @@
       "ollama": {
         "base_url": "http://127.0.0.1:11434",
         "model": "gemma3:12b",
-        "timeout_seconds": 300
+        "timeout_seconds": 300,
+        "vision_model": "qwen3.8:27b"
       }
     },
     "ocr": {
@@ -44,6 +45,12 @@
   }
 }
 ```
+
+`model` is the text model `kc compile` uses. `vision_model` is the vision
+model that suggests page transcriptions (`kc review extraction --suggest-dir`).
+It is optional: a `kc.json` written before the key existed keeps working and
+uses `qwen3.8:27b`. `kc init` writes it in new projects. `kc doctor` checks
+that both models are pulled.
 
 `api_key_env` is not part of the current configuration schema. Unknown keys
 are rejected; provider extensions require an explicit contract change.
@@ -108,11 +115,13 @@ are rendered as literal text with the fewest escapes, plus validated inline
 [Markdown metadata and rendering](MARKDOWN_METADATA.md) for the content policy,
 YAML string serialization, alias ownership, and final article checks.
 
-Vault source copies use the immutable name
-`<source_id>-<source_version_id>.<extension>` under the configured
-`vault.source_directory`. PDF footnotes append `#page=<page_number>`; this
-keeps a citation target stable even after a later version of the same logical
-source is imported.
+Vault source copies use the readable immutable name
+`<display name> (<first 12 hex digits of SHA-256>).<extension>` under the
+configured `vault.source_directory`. Copies made by earlier releases, named
+`<source_id>-<source_version_id>.<extension>`, keep being used when they exist.
+PDF footnotes append `#page=<page_number>`; this keeps a citation target stable
+even after a later version of the same logical source is imported. See
+[source copies and vault maintenance](VAULT_MAINTENANCE.md).
 
 ```markdown
 ---
@@ -142,8 +151,8 @@ A Markov chain moves between states\. [^pg_01J00000000000000000000000]
 
 ## Sources
 
-[^pg_01J00000000000000000000000]: [Probability Notes, Week 8, p. 3](_sources/src_01J00000000000000000000000-ver_01J00000000000000000000000.pdf#page=3)
-[^pg_01J00000000000000000000001]: [Probability Notes, Week 8, p. 4](_sources/src_01J00000000000000000000000-ver_01J00000000000000000000000.pdf#page=4)
+[^pg_01J00000000000000000000000]: [Probability Notes, Week 8, p. 3](_sources/Probability%20Notes%2C%20Week%208%20%283f9a12bc0d4e%29.pdf#page=3)
+[^pg_01J00000000000000000000001]: [Probability Notes, Week 8, p. 4](_sources/Probability%20Notes%2C%20Week%208%20%283f9a12bc0d4e%29.pdf#page=4)
 
 <!-- kc:managed:end -->
 
