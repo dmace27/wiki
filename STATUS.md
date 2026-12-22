@@ -1,6 +1,6 @@
 # Knowledge Compiler: status and what's left
 
-Tested December 21, 2026 at revision `d3d21d9` on an Apple M5 Pro with 48 GB
+Tested December 21, 2026 at revision `0473d85` on an Apple M5 Pro with 48 GB
 of RAM, macOS 27.2.1, Apple Clang 21.0.0 (`clang-2100.4.1.1`), Ollama 0.33.2,
 `gemma3:12b` for compiling, and `qwen3.8:27b` for page suggestions. Each test,
 build, and model run ran on its own, as `AGENTS.md` requires. This report
@@ -10,13 +10,13 @@ replaces the earlier ones from the same day. Older reports are in Git history.
 
 **The full workflow works on your own notes, and handwriting review is now
 mostly checking pages.** Since the last report, `--suggest-dir` and
-`--accept-suggestions` were added (`d3d21d9`). Pages the model transcribed
+`--accept-suggestions` were added (`0473d85`). Pages the model transcribed
 went straight into a cited article.
 
 What's left falls into three groups:
 
-1. **Privacy.** Your notes PDF and a purchased ebook are no longer tracked,
-   but they're still in the public repository's Git history.
+1. **Privacy.** Your notes PDF and a purchased ebook are out of the branch
+   history, but GitHub still has to clear its cached copies.
 2. **Trust in suggestions.** The model still changes what you wrote. It's easy
    to miss, and a blank page gets `[illegible]` as its suggestion.
 3. **Article output.** `[1]`-style markers are now on almost every sentence,
@@ -40,7 +40,7 @@ What's left falls into three groups:
 | `kc --help`, `kc --version` | Both still exit 2 |
 
 The formula benchmark wasn't rerun. No OCR or recognition code changed after
-`d3d21d9`, and that commit records its own run: 24/35 exact and a 7.77% token
+`0473d85`, and that commit records its own run: 24/35 exact and a 7.77% token
 edit rate. Approve and apply weren't rerun either. They haven't changed since
 the previous report, where both passed.
 
@@ -48,19 +48,19 @@ the previous report, where both passed.
 
 ### P0: do these first
 
-**1. Take your PDFs out of the public repository's history.** Partly done.
-`ProbabilityGoodnotes.pdf` and `introToProbability.pdf` are no longer tracked,
-and `.gitignore` and the pre-commit guard keep them from being added again.
-Both files stay on disk. Nothing in the build, tests, or benchmark uses them.
+**1. Have GitHub clear its cached copies of your PDFs.** The notes PDF (also
+committed once under a misspelled name) and the ebook were removed from every
+commit on `main` on December 21, 2026, and `main` was force-pushed. Both files
+stay on disk, and `.gitignore` and the pre-commit guard keep them from being
+added again. Nothing in the build, tests, or benchmark uses them.
 
-Older commits still contain both files, so this isn't finished until one of
-these is done:
+What's left:
 
-- make the repository private; or
-- remove both files from history with `git filter-repo`, then force-push.
-
-Either way, treat both files as already copied: GitHub counted clones from 17
-different sources in the two weeks before December 21, 2026.
+- ask GitHub Support to remove the cached commits, because GitHub still serves
+  the old ones to anyone who has their IDs;
+- delete or re-clone any other clone, and never merge or push the old history;
+- treat both files as already copied: GitHub counted clones from 17 different
+  sources in the two weeks before the cleanup.
 
 **2. Make suggestion errors visible.** The model writes clean,
 plausible-looking text, which is exactly why its changes are hard to spot. On
@@ -162,7 +162,7 @@ new sources adds to its article.
 
 ## Housekeeping
 
-- The two PDFs still in Git history are item 1 above.
+- Clearing GitHub's cached copies of the two PDFs is item 1 above.
 - `build/` is down to 821 MB, and `tmp/` is gone.
 - `out/` still holds 3.1 GB of pilot and benchmark artifacts. Keep
   `out/formula-benchmark-clean/venv` for the benchmark.

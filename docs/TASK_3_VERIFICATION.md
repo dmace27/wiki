@@ -1,7 +1,7 @@
 # Task 3 verification record
 
 The November 27, 2026 release check covers the explicit PDF review override in
-`987e294` with the regression tests added alongside this record. The November
+`5ea7966` with the regression tests added alongside this record. The November
 26 pilot used `e0d1b7a`. Its extraction, model, and Obsidian results are
 retained below under their original conditions.
 
