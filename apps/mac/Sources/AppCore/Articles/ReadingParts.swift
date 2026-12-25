@@ -103,6 +103,12 @@ extension AppModel {
 
 // MARK: Keyboard
 
+extension KeyboardShortcut {
+  /// The Delete key sends U+007F. SwiftUI's own `.delete` is U+0008, which a
+  /// button in a window never receives.
+  static let commandDelete = KeyboardShortcut(KeyEquivalent("\u{7F}"), modifiers: .command)
+}
+
 enum ReadingKey { case up, down, left, right, escape }
 
 extension View {
@@ -140,7 +146,7 @@ private struct ReadingKeys: ViewModifier {
 
 /// Selectable text takes the arrow keys for itself after a click. This hands
 /// them back to the screen, but only for text inside it that can't be edited.
-private struct TextKeyCatcher: NSViewRepresentable {
+struct TextKeyCatcher: NSViewRepresentable {
   let handle: (ReadingKey) -> Bool
   func makeNSView(context: Context) -> Catcher { Catcher() }
   func updateNSView(_ view: Catcher, context: Context) { view.handle = handle }
@@ -156,9 +162,13 @@ private struct TextKeyCatcher: NSViewRepresentable {
       stop()
       guard window != nil else { return }
       monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-        guard let self, wants(event), let key = Self.key(event), handle(key) else { return event }
-        return nil
+        self?.takes(event) == true ? nil : event
       }
+    }
+
+    func takes(_ event: NSEvent) -> Bool {
+      guard wants(event), let key = Self.key(event) else { return false }
+      return handle(key)
     }
 
     func stop() {

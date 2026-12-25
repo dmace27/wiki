@@ -4,7 +4,7 @@ import SwiftUI
 /// notes, add it, and the next one is there.
 struct NewArticlesScreen: View {
   let app: AppModel
-  @State private var citations = CitationReader()
+  @State var citations = CitationReader()
   private var inbox: ArticleInbox { app.inbox }
 
   var body: some View {
@@ -66,7 +66,7 @@ struct NewArticlesScreen: View {
             ForEach(inbox.waiting) { article in
               ReadingListRow(
                 title: article.title, caption: caption(article), captionColor: article.canBeAdded ? Theme.muted : Theme.failed,
-                isNew: !inbox.isRead(article), isSelected: article.id == inbox.selectedID
+                isNew: article.canBeAdded && !inbox.isRead(article), isSelected: article.id == inbox.selectedID
               ) { inbox.select(article.id) }
             }
           }
@@ -124,7 +124,7 @@ private struct NewArticleView: View {
     VStack(alignment: .leading, spacing: 0) {
       ArticleHeader(title: article.title) {
         Button("Discard", action: discard)
-          .buttonStyle(.quiet).keyboardShortcut(.delete, modifiers: .command).help("Discard (⌘⌫)")
+          .buttonStyle(.quiet).keyboardShortcut(.commandDelete).help("Discard (⌘⌫)")
         if article.canBeAdded {
           Button("Add to vault") { inbox.addSelected() }
             .buttonStyle(.primary).keyboardShortcut(.return, modifiers: .command).help("Add to vault (⌘↩)")

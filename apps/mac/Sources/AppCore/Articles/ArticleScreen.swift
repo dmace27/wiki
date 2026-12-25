@@ -5,12 +5,13 @@ struct ArticleScreen: View {
   let app: AppModel
   let articleID: String
   @State private var reader: ArticleReader
-  @State private var citations = CitationReader()
+  @State private var citations: CitationReader
 
-  init(app: AppModel, articleID: String) {
+  @MainActor init(app: AppModel, articleID: String, citations: CitationReader? = nil) {
     self.app = app
     self.articleID = articleID
     _reader = State(wrappedValue: ArticleReader(app: app, articleID: articleID))
+    _citations = State(wrappedValue: citations ?? CitationReader())
   }
 
   var body: some View {
