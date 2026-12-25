@@ -203,7 +203,8 @@ class MTDisplayGenerator {
         // For glyphs (like large operators), position scripts relative to glyph edges
         var isGlyphBase = false
         for disp in displays[baseDisplayStartIndex..<displays.count] {
-            if disp is MTGlyphDisplay {
+            // TeX does the same for every box: the 2 of a tall \left( \right)^2 or matrix belongs at its top.
+            if !(disp is MTCTLineDisplay) {
                 isGlyphBase = true
                 // Get script font metrics for display-based positioning
                 let scriptStyle: MTLineStyle = (style == .display || style == .text) ? .script : .scriptOfScript

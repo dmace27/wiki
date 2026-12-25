@@ -992,9 +992,10 @@ class MTBoxDisplay : MTDisplay {
             context.strokeEllipse(in: frame)
         }
 
-        // Single sides and strikes. The strikes go past the list: from corner to corner of a slanted x,
-        // the line would lie on the letter's own stroke and not be seen.
-        let content = frame
+        // Single sides and strikes. The strikes go past the list and are never steep: from corner to
+        // corner of a slanted x, the line would lie on the letter's own stroke and not be seen.
+        let rise = min(frame.height, frame.width * 0.6)
+        let content = CGRect(x: frame.minX, y: frame.midY - rise / 2, width: frame.width, height: rise)
         var lines = [(CGPoint, CGPoint)]()
         if notation.contains(.top) { lines.append((CGPoint(x: bounds.minX, y: frame.maxY), CGPoint(x: bounds.maxX, y: frame.maxY))) }
         if notation.contains(.bottom) { lines.append((CGPoint(x: bounds.minX, y: frame.minY), CGPoint(x: bounds.maxX, y: frame.minY))) }

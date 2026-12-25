@@ -102,6 +102,23 @@ extension NSAttributedString.Key {
   static let articleTitle = NSAttributedString.Key("kc.articleTitle")
 }
 
+/// Finding a font takes longer than anything else in a line of text, so each is found once.
+enum Fonts {
+  private struct Key: Hashable { let size: CGFloat, weight: CGFloat, italic: Bool }
+  private static let lock = NSLock()
+  private static var known: [Key: NSFont] = [:]
+
+  static func figtree(_ size: CGFloat, weight: CGFloat, italic: Bool = false) -> NSFont {
+    let key = Key(size: size, weight: weight, italic: italic)
+    return lock.withLock {
+      if let font = known[key] { return font }
+      let font = Theme.figtree(size, weight: weight, italic: italic)
+      known[key] = font
+      return font
+    }
+  }
+}
+
 /// Styles runs of text at one size.
 struct InlineComposer {
   let size: CGFloat
@@ -116,7 +133,7 @@ struct InlineComposer {
   func attributes(_ style: Inline.Style) -> [NSAttributedString.Key: Any] {
     let weight = style.contains(.strong) ? max(weight, 700) : weight
     var attributes: [NSAttributedString.Key: Any] = [
-      .font: Theme.figtree(size, weight: weight, italic: style.contains(.emphasis)),
+      .font: Fonts.figtree(size, weight: weight, italic: style.contains(.emphasis)),
       .foregroundColor: isRemoved ? Theme.muted : color,
     ]
     if style.contains(.struck) || isRemoved { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
@@ -182,7 +199,7 @@ struct InlineComposer {
 
   private func appendReference(_ kind: Inline.Kind, id: String, to text: NSMutableAttributedString) {
     var style: [NSAttributedString.Key: Any] = [
-      .font: Theme.figtree(size * 0.69, weight: 600), .baselineOffset: size * 0.34,
+      .font: Fonts.figtree(size * 0.69, weight: 600), .baselineOffset: size * 0.34,
       .foregroundColor: isRemoved ? Theme.muted : Theme.primary,
     ]
     if isRemoved { style[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
