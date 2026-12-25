@@ -24,7 +24,7 @@ import Observation
   @ObservationIgnored private var reloadAgain = false
   @ObservationIgnored private var saveCount = 0
   @ObservationIgnored private var quitting: NSObjectProtocol?
-  /// Where the user was in each note, for as long as the app runs.
+  /// Where the user was in each project's notes, for as long as the app runs.
   private static var lastPage: [String: Int] = [:]
 
   init(app: AppModel, noteID: String, draftRoot: URL? = nil) {
@@ -72,7 +72,7 @@ import Observation
     edit?.selection = nil
     keepDrafts()
     index = newIndex
-    Self.lastPage[noteID] = newIndex
+    Self.lastPage[drafts.folder.path] = newIndex
   }
   func step(_ distance: Int) { open(min(max(index + distance, 0), pages.count - 1)) }
   func openNextNeedingUser() { if let next = nextNeedingUser { open(next) } }
@@ -110,7 +110,7 @@ import Observation
         forName: NSApplication.willTerminateNotification, object: nil, queue: .main
       ) { [weak self] _ in MainActor.assumeIsolated { self?.keepDrafts() } }
       restoreDrafts()
-      let first = Self.lastPage[noteID].flatMap { pages.indices.contains($0) ? $0 : nil }
+      let first = Self.lastPage[drafts.folder.path].flatMap { pages.indices.contains($0) ? $0 : nil }
       index = first ?? pages.firstIndex(where: needsUser) ?? 0
     } else {
       index = min(index, max(pages.count - 1, 0))
