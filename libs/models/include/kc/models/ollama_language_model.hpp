@@ -34,12 +34,18 @@ class HttpClient {
  public:
   virtual ~HttpClient() = default;
   [[nodiscard]] virtual HttpResponse post_json(const HttpRequest& request) = 0;
+  /// Read a URL. `json_body` is ignored. Only callers that list models need
+  /// it, so clients without it report a transport failure.
+  [[nodiscard]] virtual HttpResponse get([[maybe_unused]] const HttpRequest& request) {
+    throw HttpError("this HTTP client cannot read URLs");
+  }
 };
 
 /// libcurl implementation with bounded responses and no authentication state.
 class CurlHttpClient final : public HttpClient {
  public:
   [[nodiscard]] HttpResponse post_json(const HttpRequest& request) override;
+  [[nodiscard]] HttpResponse get(const HttpRequest& request) override;
 };
 
 /// Ollama `/api/chat` adapter using non-streaming JSON-schema or plain output.
