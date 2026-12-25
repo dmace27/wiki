@@ -186,6 +186,8 @@ endif()
 # The Mac app's engine, called as the app calls it.
 if(UNIX)
   target_sources(kc_tests PRIVATE integration/service_tests.cpp)
+  # The C functions are compiled in, so sanitizers cover them too.
+  target_sources(kc_tests PRIVATE ${PROJECT_SOURCE_DIR}/libs/service/src/c_api.cpp)
   target_link_libraries(kc_tests PRIVATE kc::service)
 
   add_executable(kc_service_call_helper helpers/service_call.cpp)

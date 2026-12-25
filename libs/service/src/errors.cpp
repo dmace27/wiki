@@ -140,11 +140,12 @@ std::string explain_article_problem(const std::string_view detail) {
   }
   if (any({"managed article content changed", "ownership markers", "managed markers", "managed start marker",
            "managed end marker"})) {
-    return "You edited the part of this article that the app writes. Bring back an earlier version to "
-           "update it, and keep your own notes below that part.";
+    return "You edited the part of this article that the app writes, so it can't be updated. Copy your "
+           "changes out, then bring back an earlier version. It replaces the whole file.";
   }
   if (any({"frontmatter"})) {
-    return "The properties at the top of this article were changed. Bring back an earlier version to update it.";
+    return "The properties at the top of this article were changed, so it can't be updated. Copy your own "
+           "notes out, then bring back an earlier version. It replaces the whole file.";
   }
   if (any({"base revision", "base article revision", "evidence changed", "no longer matches", "compile again",
            "compile and review", "has not been reviewed", "canonical concept identity"})) {

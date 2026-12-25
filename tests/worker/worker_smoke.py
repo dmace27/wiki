@@ -224,6 +224,8 @@ def run_smoke(app: App, model: Model, tools: Path, base_url: str, scratch: Path)
     model.release.set()
     kept = [p["page_number"] for p in app.call("notes.pages", note_id=scan_id)["pages"] if p.get("suggestion")]
     assert kept == [2], kept
+    folders = app.project / ".knowledge-compiler" / "app-review" / scan_id
+    assert len(list(folders.iterdir())) == 1
     before = model.calls["page"]
     items, last = app.job("notes.suggest", note_id=scan_id)
     assert [i["page_number"] for i in items] == [3, 4] and model.calls["page"] == before + 2, items
@@ -237,7 +239,7 @@ def run_smoke(app: App, model: Model, tools: Path, base_url: str, scratch: Path)
         saved = app.call("notes.save_page", **arguments)["page"]
         assert saved["state"] == "checked" and not saved.get("suggestion"), saved
         app.call("notes.save_page", error="changed", **arguments)
-    assert not list((app.project / ".knowledge-compiler").glob("cache/app-review/src_*/*")), "folder left behind"
+    assert not folders.exists(), "folder left behind"
 
     # Stop writing at the second article. The first one stays.
     app.job("notes.find_concepts", note_id=typed_id)
