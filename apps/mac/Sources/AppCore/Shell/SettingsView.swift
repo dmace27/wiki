@@ -22,6 +22,9 @@ struct SettingsView: View {
   @State private var health: Health?
   @State private var vault: VaultCheck?
   @State private var busy = false
+  /// The outcome of the last button in Setup, said here because the main
+  /// window may be hidden behind this one.
+  @State private var message: String?
 
   var body: some View {
     ScrollView {
@@ -43,13 +46,16 @@ struct SettingsView: View {
           if let settings {
             model("Transcribes pages", settings.pageModel, settings) { save(write: settings.writeModel, page: $0) }
             model("Writes articles", settings.writeModel, settings) { save(write: $0, page: settings.pageModel) }
-            if !settings.ollamaRunning { Text("Ollama isn't running. Open it to read or write.").foregroundStyle(Color.theme(Theme.check)) }
+            if !settings.ollamaRunning { Text("Ollama opens when it's needed.").font(Theme.caption).foregroundStyle(Color.theme(Theme.muted)) }
           }
           Toggle("Free their memory when work is done", isOn: $releasesModels).toggleStyle(.checkbox)
         }
         section("Setup") {
           if let health {
-            ForEach(health.checks) { check in
+            // Only what needs fixing. Ollama being closed isn't a problem.
+            let problems = health.checks.filter { ["failed", "warning"].contains($0.outcome) && $0.detail != "Ollama isn't running" }
+            if problems.isEmpty { Label("Everything is ready", systemImage: icon("ok")).foregroundStyle(Color.theme(Theme.ready)) }
+            ForEach(problems) { check in
               HStack(alignment: .firstTextBaseline, spacing: Theme.sm) {
                 Image(systemName: icon(check.outcome)).foregroundStyle(Color.theme(color(check.outcome)))
                 VStack(alignment: .leading, spacing: 2) {
@@ -61,17 +67,18 @@ struct SettingsView: View {
             }
           }
           if let vault {
-            Text(vault.issues.isEmpty ? "All \(vault.articlesChecked) articles are fine." : "\(vault.issues.count) things to look at in the vault:")
+            Text(vault.issues.isEmpty ? "Your articles are fine." : vault.issues.count == 1 ? "1 thing to look at in the vault" : "\(vault.issues.count) things to look at in the vault")
             ForEach(vault.issues.indices, id: \.self) { index in
               let issue = vault.issues[index]
               Text("\(issue.title.isEmpty ? "" : issue.title + ": ")\(issue.message) \(issue.fix)").font(Theme.caption)
                 .foregroundStyle(Color.theme(Theme.muted)).textSelection(.enabled)
             }
           }
+          if let message { Text(message).foregroundStyle(Color.theme(Theme.muted)) }
           HStack(spacing: Theme.xs) {
             Button("Check again") { run { health = try await app.engine.health() } }
             Button("Check vault") { run { vault = try await app.engine.checkVault() } }
-            Button("Rebuild search") { run { try await app.engine.reindexVault(); app.say("Search is up to date") } }
+            Button("Rebuild search") { run { try await app.engine.reindexVault(); message = "Search is up to date" } }
           }
           .buttonStyle(.quiet).padding(.leading, -10).disabled(busy)
         }
@@ -109,7 +116,8 @@ struct SettingsView: View {
   private func save(write: String, page: String) { run { settings = try await app.engine.saveSettings(writeModel: write, pageModel: page) } }
   private func run(_ work: @escaping () async throws -> Void) {
     busy = true
-    Task { do { try await work() } catch { app.show(error) }; busy = false }
+    message = nil
+    Task { do { try await work() } catch { message = error.localizedDescription }; busy = false }
   }
   private func openAnother() {
     let panel = NSOpenPanel()

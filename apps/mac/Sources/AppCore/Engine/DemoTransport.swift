@@ -21,7 +21,8 @@ public final class DemoTransport: Transport, @unchecked Sendable {
   /// `step` is how long one page or article takes in a pretend job.
   public init(_ size: Size = .normal, step: TimeInterval = 0.4) {
     self.step = step
-    folder = FileManager.default.temporaryDirectory.appendingPathComponent("kc-demo-\(getpid())-\(UUID().uuidString.prefix(6))")
+    // Shared by every demo in this process: tests make many, and drawing is slow.
+    folder = FileManager.default.temporaryDirectory.appendingPathComponent("kc-demo-\(getpid())")
     try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     if size != .empty { fill(large: size == .large) }
   }
@@ -73,7 +74,22 @@ public final class DemoTransport: Transport, @unchecked Sendable {
     if large { for n in 1...300 { addArticle("art_x\(n)", "Example concept \(n)", Self.expected) } }
     propose("prp_bayes", "Bayes' rule", Self.bayes, before: nil)
     propose("prp_total", "Law of total probability", Self.total, before: nil)
-    propose("prp_ind", "Independence", Self.independence + "\nIndependence of three events needs every pair, and all three together, to multiply.[^pg_nt_prob8_4]\n", before: Self.independence)
+    propose("prp_ind", "Independence", Self.independence.replacingOccurrences(of: "\n\n## Sources", with: "\n\nIndependence of three events needs every pair, and all three together, to multiply. [^pg_nt_prob8_4]\n\n## Sources"), before: Self.independence)
+    if large { proposeMany() }
+  }
+
+  /// Enough waiting articles to fill a list, with the awkward cases on top: a
+  /// file in the way, one that can't be added, and a very long title.
+  private func proposeMany() {
+    propose("prp_way", "Random variables", Self.expected, before: nil)
+    proposals[proposals.count - 1]["file_in_the_way"] = true
+    propose("prp_bad", "Variance", Self.expected, before: nil)
+    proposals[proposals.count - 1]["valid"] = false
+    proposals[proposals.count - 1]["token"] = nil
+    proposals[proposals.count - 1]["problems"] = ["One paragraph has no source page"]
+    let long = "The relationship between the moment generating function of a sum of independent random variables and the product of their individual moment generating functions"
+    propose("prp_long", long, Self.document(long, "## Explanation\n\nMoment generating functions multiply. [^pg_nt_prob8_5]", sources: [5]), before: nil)
+    for n in 1...34 { propose("prp_x\(n)", "New concept \(n)", Self.expected, before: nil) }
   }
 
   private func addNote(_ id: String, _ name: String, handwritten: Bool, count: Int, checked: Int, read: Bool = true) {
@@ -84,7 +100,7 @@ public final class DemoTransport: Transport, @unchecked Sendable {
   private func page(_ note: String, _ number: Int, handwritten: Bool, checked: Bool, suggested: Bool = true) -> JSON {
     let content = Self.lines[(number - 1) % Self.lines.count]
     let text = content.map(\.text).joined(separator: "\n")
-    var page: JSON = ["page_id": "pg_\(note)_\(number)", "page_number": number, "image_path": draw(note, number, content.map(\.text), handwritten)]
+    var page: JSON = ["page_id": "pg_\(note)_\(number)", "page_number": number, "image_path": ownCopy(draw(note, number, content.map(\.text), handwritten), note, number)]
     // One page in the invented notebook is blank and one couldn't be read.
     if handwritten, number == 7 { page["state"] = "blank"; page["text"] = "" }
     else if handwritten, number == 9, !checked { page["state"] = "failed"; page["text"] = "" }
@@ -108,6 +124,14 @@ public final class DemoTransport: Transport, @unchecked Sendable {
 
   private static func hash(_ text: String) -> String {
     SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+  }
+
+  /// A file of its own for each page, as real notes have, so image memory can be
+  /// measured honestly. Links cost nothing.
+  private func ownCopy(_ file: String, _ note: String, _ number: Int) -> String {
+    let link = folder.appendingPathComponent("\(note)-\(number).png").path
+    try? FileManager.default.linkItem(atPath: file, toPath: link)
+    return FileManager.default.fileExists(atPath: link) ? link : file
   }
 
   /// Draw a page once: ruled paper with a handwriting font, or plain type.
@@ -137,9 +161,12 @@ public final class DemoTransport: Transport, @unchecked Sendable {
         context.restoreGState()
       }
     }
-    if let image = context.makeImage(), let destination = CGImageDestinationCreateWithURL(file as CFURL, "public.png" as CFString, 1, nil) {
+    // Move it into place whole, so another demo never sees half a page.
+    let draft = folder.appendingPathComponent(UUID().uuidString)
+    if let image = context.makeImage(), let destination = CGImageDestinationCreateWithURL(draft as CFURL, "public.png" as CFString, 1, nil) {
       CGImageDestinationAddImage(destination, image, nil)
       CGImageDestinationFinalize(destination)
+      _ = rename(draft.path, file.path)
     }
     return file.path
   }

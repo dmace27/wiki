@@ -96,6 +96,14 @@ internal extension CTFont {
         return UInt(CTFontGetUnitsPerEm(self))
     }
 }
+/// SwiftPM's `Bundle.module` stops the app when the package's bundle isn't where it was built.
+/// An assembled .app keeps it in Contents/Resources, so look there first.
+private let fontsBundleURL: URL? = {
+    let packaged = Bundle.main.resourceURL?.appendingPathComponent("SwiftMath_SwiftMath.bundle")
+    let resources = packaged.flatMap(Bundle.init(url:)) ?? Bundle.module
+    return resources.url(forResource: "mathFonts", withExtension: "bundle")
+}()
+
 private class BundleManager {
     //Note: below should be lightweight and without threadsafe problem.
     static internal let manager = BundleManager()
@@ -109,7 +117,7 @@ private class BundleManager {
                                                 attributes: .concurrent)
 
     private func registerCGFont(mathFont: MathFont) throws {
-        guard let frameworkBundleURL = Bundle.module.url(forResource: "mathFonts", withExtension: "bundle"),
+        guard let frameworkBundleURL = fontsBundleURL,
               let resourceBundleURL = Bundle(url: frameworkBundleURL)?.path(forResource: mathFont.rawValue, ofType: "otf") else {
             throw FontError.fontPathNotFound
         }
@@ -129,14 +137,10 @@ private class BundleManager {
         guard CTFontManagerRegisterGraphicsFont(defaultCGFont, &errorRef) else {
             throw FontError.registerFailed
         }
-        let postsript  = (defaultCGFont.postScriptName as? String) ?? ""
-        let cgfontName = (defaultCGFont.fullName as? String) ?? ""
-        let threadName = Thread.isMainThread ? "main" : "global"
-        debugPrint("mathFonts bundle resource: \(mathFont.rawValue), font: \(cgfontName), ps: \(postsript) registered on \(threadName).")
     }
     
     private func registerMathTable(mathFont: MathFont) throws {
-        guard let frameworkBundleURL = Bundle.module.url(forResource: "mathFonts", withExtension: "bundle"),
+        guard let frameworkBundleURL = fontsBundleURL,
               let mathTablePlist = Bundle(url: frameworkBundleURL)?.url(forResource: mathFont.rawValue, withExtension:"plist") else {
             throw FontError.fontPathNotFound
         }
@@ -147,9 +151,6 @@ private class BundleManager {
         }
         
         rawMathTables[mathFont] = rawMathTable
-        
-        let threadName = Thread.isMainThread ? "main" : "global"
-        debugPrint("mathFonts bundle resource: \(mathFont.rawValue).plist registered on \(threadName).")
     }
     
     private func onDemandRegistration(mathFont: MathFont) {

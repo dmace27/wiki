@@ -63,7 +63,7 @@ public enum Theme {
     ]
     if italic {
       // Figtree's italic is a separate file; a slight slant is enough for emphasis.
-      attributes[.matrix] = AffineTransform(m11: size, m12: 0, m21: size * 0.18, m22: size, tX: 0, tY: 0)
+      attributes[.matrix] = AffineTransform(m11: 1, m12: 0, m21: 0.18, m22: 1, tX: 0, tY: 0)
     }
     return NSFont(descriptor: NSFontDescriptor(fontAttributes: attributes), size: size)
       ?? .systemFont(ofSize: size, weight: weight >= 600 ? .bold : .regular)

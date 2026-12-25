@@ -9,6 +9,11 @@ The guide assumes a Mac with Apple Silicon, the supported target. Typed notes
 Handwritten notes add a review step, where you check each page's text against
 its image.
 
+**Prefer an app to a terminal?** Do step 1 and set up vcpkg as in step 2, then
+run `apps/mac/build.sh --install` and open Knowledge Compiler from
+`~/Applications`. It asks where your notes should live and does steps 3 to 7
+with buttons. The steps below use the command line.
+
 ## 1. Install the tools
 
 ```sh
@@ -31,17 +36,15 @@ Set up the pinned vcpkg checkout once, as the
 
 ```sh
 export VCPKG_ROOT="$HOME/.local/share/knowledge-compiler/vcpkg"   # add to ~/.zshrc
-cmake --preset dev && cmake --build --preset dev
-KC="$PWD/build/dev/apps/kc/kc"
+cmake --preset release && cmake --build --preset release
+cmake --install build/release --prefix "$HOME/.local"
+export PATH="$HOME/.local/bin:$PATH"                              # add to ~/.zshrc
 ```
 
 The first configure builds every dependency and takes a while. Later builds
 are quick.
 
-`kc` isn't on your `PATH` yet, but every command hint it prints starts with a
-bare `kc`. Until an install step lands, run it as `$KC`, and replace `kc` with
-`$KC` when you copy a hint. Set `KC` again in each new shell, using the full
-path to your checkout.
+`kc --version` should now work in any new shell.
 
 ## 3. Create a project
 
@@ -51,26 +54,25 @@ folder.
 
 ```sh
 mkdir ~/kc-notes && cd ~/kc-notes
-$KC init --vault vault
-$KC doctor
+kc init --vault vault
+kc doctor
 ```
 
 Every `doctor` check should say `ok`. Each failed check names its fix, such as
-a missing program or a model to pull. `doctor` doesn't check the suggestion
-model `qwen3.8:27b`.
+a missing program or a model to pull.
 
 ## 4. Import and extract your notes
 
 ```sh
-$KC import "Week 3 Notes.pdf"             # typed PDF, .md, or .txt
-$KC import --handwritten "My Notes.pdf"   # handwritten PDF, such as a Goodnotes export
+kc import "Week 3 Notes.pdf"             # typed PDF, .md, or .txt
+kc import --handwritten "My Notes.pdf"   # handwritten PDF, such as a Goodnotes export
 ```
 
 `import` prints a source ID like `src_01J...`. Use it in the next commands as
 `SRC_ID`.
 
 ```sh
-$KC extract SRC_ID
+kc extract SRC_ID
 ```
 
 Typed pages are ready right away, so skip to step 6. Handwritten pages are
@@ -84,8 +86,8 @@ the pages, ask the local vision model for suggestions, and compare them with
 the page images:
 
 ```sh
-$KC review extraction SRC_ID --export-dir my-notes-review
-$KC review extraction SRC_ID --suggest-dir my-notes-review   # about 25 s a page
+kc review extraction SRC_ID --export-dir my-notes-review
+kc review extraction SRC_ID --suggest-dir my-notes-review   # about 25 s a page
 ```
 
 Open `my-notes-review/review.html`. Each page shows its image beside the
@@ -103,10 +105,10 @@ For each page:
 Then submit. In this example, the suggestions for pages 2 and 3 were right:
 
 ```sh
-$KC review extraction SRC_ID --submit-dir my-notes-review --accept-suggestions 2,3
+kc review extraction SRC_ID --submit-dir my-notes-review --accept-suggestions 2,3
 ```
 
-`$KC status` shows how many pages still need review.
+`kc status` shows how many pages still need review.
 
 ## 6. Compile an article
 
@@ -114,7 +116,7 @@ Name a concept your notes cover. `--source` limits the evidence to this
 source:
 
 ```sh
-$KC compile --concept "Conditional Probability" --source SRC_ID
+kc compile --concept "Conditional Probability" --source SRC_ID
 ```
 
 This creates a pending proposal and prints its ID, `prp_01J...`. Nothing is
@@ -123,16 +125,16 @@ written to the vault yet.
 ## 7. Review, approve, and apply
 
 ```sh
-$KC proposal show PRP_ID
+kc proposal show PRP_ID
 ```
 
 `proposal show` prints the exact article, the citation behind each claim, and
 an approve command that includes a preview token. Read the article. If it's
-right, copy the approve command, change `kc` to `$KC`, and run it:
+right, copy the approve command and run it:
 
 ```sh
-$KC proposal approve PRP_ID --preview PREVIEW_SHA256
-$KC apply PRP_ID
+kc proposal approve PRP_ID --preview PREVIEW_SHA256
+kc apply PRP_ID
 ```
 
 `apply` writes `vault/Conditional Probability.md`. Each claim has a footnote
@@ -141,19 +143,19 @@ that links to the page it came from.
 ## 8. Open it in Obsidian
 
 Open `~/kc-notes/vault` as a vault in Obsidian. Search it from the terminal
-with `$KC search "conditional probability"`.
+with `kc search "conditional probability"`.
 
 ## What next
 
 - **More notes on the same concept.** Import and review them, then compile
   the same concept again. The new material is added to the existing article.
   Text you write outside the `kc:managed` markers is never changed.
-- **Undo.** `$KC history` lists applied changes, and `$KC restore RUN_ID`
+- **Undo.** `kc history` lists applied changes, and `kc restore RUN_ID`
   returns an article to an earlier revision after you review it.
-- **Older projects.** After you update `kc`, run `$KC init` in each existing
-  project to apply new database migrations. `$KC doctor` tells you when one is
+- **Older projects.** After you update `kc`, run `kc init` in each existing
+  project to apply new database migrations. `kc doctor` tells you when one is
   needed.
 
-Known limits today: you name and compile each concept yourself, articles
-don't link to each other yet, and generated Markdown escapes most punctuation.
-See the [project status](../STATUS.md) for the planned fixes.
+- **Many articles at once.** `kc concepts SRC_ID` lists what your notes cover,
+  and [Bulk concepts](BULK_CONCEPTS.md) shows how to write and approve them
+  together.
