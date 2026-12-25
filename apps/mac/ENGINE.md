@@ -40,6 +40,7 @@ All image and file paths in responses are absolute.
 | `project.health` | | `{checks:[{name, outcome, detail, hint}]}`; outcome is ok, warning, failed, or skipped |
 | `project.settings` | | `{write_model, page_model, installed_models:[..], ollama_running}` |
 | `project.save_settings` | `write_model`, `page_model` | same as above. Keeps every other key in kc.json |
+| `project.release_models` | | `{}`. Asks Ollama to unload the two configured models, so their memory is free once work ends. Never fails because Ollama is off |
 | `notes.import` | `paths`, `handwritten` | `{files:[{path, note_id, already_imported, looks_handwritten, error}]}` |
 | `notes.pages` | `note_id` | `{note_id, version_id, name, pages:[Page]}` |
 | `notes.save_page` | `note_id, page_number, page_id, expected_text_sha256, text` | `{page: Page}`. Marks it checked. `changed` if the page moved on |
@@ -67,6 +68,9 @@ All image and file paths in responses are absolute.
 
 `notes.suggest` manages its own review folder inside the project's cache, reusing a
 folder the CLI exported when it still matches. Pages already suggested are kept.
+
+`notes.write` uses the pages in the saved concept list. A title that isn't in the list
+is one the user typed: it is written from the whole note.
 
 ## Types
 

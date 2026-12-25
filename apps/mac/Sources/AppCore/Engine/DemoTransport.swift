@@ -275,6 +275,7 @@ public final class DemoTransport: Transport, @unchecked Sendable {
                          ["name": "Page model", "outcome": "warning", "detail": "qwen3.8:27b isn't installed", "hint": "Run: ollama pull qwen3.8:27b"]]]
     case "project.settings", "project.save_settings":
       return ["write_model": params["write_model"] ?? "gemma3:12b", "page_model": params["page_model"] ?? "qwen3.8:27b", "installed_models": ["gemma3:12b", "qwen3.8:27b"], "ollama_running": true]
+    case "project.release_models": return [:]
     case "notes.import":
       let handwritten = params["handwritten"] as! Bool
       return ["files": (params["paths"] as! [String]).map { path -> JSON in
