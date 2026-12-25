@@ -9,6 +9,32 @@ reviewable article.
 install to a first article in Obsidian. The rest of this README explains each
 step in depth.
 
+## The Mac app
+
+A native app covers everyday use: drop in notes, check handwritten pages beside
+their text, choose concepts, read each new article, and add it to your vault.
+It shares projects with `kc`, so you can use either one at any time.
+
+```bash
+apps/mac/build.sh --install    # builds it, then copies it to ~/Applications
+```
+
+This needs the setup under [Foundation build](#foundation-build) (the vcpkg
+checkout and build tools), but not Xcode: the Command Line Tools are enough.
+Run it again after pulling changes. The build is signed for this Mac only.
+
+| Key | Action |
+| --- | --- |
+| Command-O | Add notes |
+| Command-K | Search articles |
+| Command-Return | Confirm a page, or add the open article |
+
+The app does no work while it waits: no timers, no animation, no GPU. Reading,
+transcribing, and writing run in a separate low-priority helper, one job at a
+time, and the local models are unloaded when the work is done.
+[DESIGN.md](apps/mac/DESIGN.md) has the design rules and
+[ENGINE.md](apps/mac/ENGINE.md) the contract between the app and the C++ code.
+
 ## Foundation build
 
 The project uses C++23, CMake, Ninja, and vcpkg manifest mode. The supported

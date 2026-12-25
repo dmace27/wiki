@@ -8,6 +8,8 @@ relevant document and explain the migration.
 | --- | --- |
 | [Your first project](FIRST_PROJECT.md) | Step-by-step path from install to a first article in Obsidian. Start here as a new user. |
 | [Architecture](ARCHITECTURE.md) | System boundaries, stack, project layout, and safety rules. |
+| [Mac app design](../apps/mac/DESIGN.md) | Layout, colors, type, wording, and performance rules of the native app. |
+| [Mac app engine](../apps/mac/ENGINE.md) | The JSON calls and jobs between the app and the C++ code. |
 | [Development baseline](DEVELOPMENT_BASELINE.md) | Persistent dependency bootstrap, selected target/tool versions, and clean preset verification. |
 | [CI and releases](RELEASING.md) | GitHub Actions jobs, why the test suite needs no models, and why there are no packaged releases. |
 | [Project status](../STATUS.md) | Latest end-to-end test results and the prioritized remaining work. |
