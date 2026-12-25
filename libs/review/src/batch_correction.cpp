@@ -165,6 +165,72 @@ void discard_export(const std::filesystem::path& directory) noexcept {
 
 }  // namespace
 
+std::optional<ExportFolder> read_export_folder(const std::filesystem::path& directory) {
+  try {
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(directory / manifest_name, error)) return std::nullopt;
+    const auto manifest = nlohmann::json::parse(read_file(directory / manifest_name));
+    if (manifest.at("schema_version").get<int>() != 1) return std::nullopt;
+    ExportFolder folder{
+        .directory = directory,
+        .source_id = {manifest.at("source_id").get<std::string>()},
+        .source_version_id = {manifest.at("source_version_id").get<std::string>()},
+        .pages = {}};
+    for (const auto& page : manifest.at("pages")) {
+      const auto page_number = page.at("page_number").get<std::uint32_t>();
+      auto suggestion_path = directory / page_file_name(page_number, suggestion_extension);
+      const bool has_suggestion = page.contains("suggestion") &&
+                                  std::filesystem::is_regular_file(suggestion_path, error);
+      folder.pages.push_back(
+          {.page_number = page_number,
+           .page_id = {page.at("page_id").get<std::string>()},
+           .has_suggestion = has_suggestion,
+           .draft_text_sha256 = page.at("draft_text_sha256").get<std::string>(),
+           .text_path = directory / page_file_name(page_number, ".txt"),
+           .suggestion_path = std::move(suggestion_path)});
+    }
+    return folder;
+  } catch (const nlohmann::json::exception&) {
+    return std::nullopt;
+  } catch (const ReviewError&) {
+    return std::nullopt;
+  }
+}
+
+std::size_t copy_matching_suggestions(const std::filesystem::path& from,
+                                      const std::filesystem::path& to) {
+  const auto source = read_export_folder(from);
+  const auto target = read_export_folder(to);
+  if (!source || !target) return 0;
+  try {
+    const auto source_manifest = nlohmann::json::parse(read_file(from / manifest_name));
+    auto target_manifest = nlohmann::json::parse(read_file(to / manifest_name));
+    std::size_t copied = 0;
+    for (std::size_t index = 0; index < target->pages.size(); ++index) {
+      const auto& page = target->pages[index];
+      const auto match = std::ranges::find_if(source->pages, [&](const ExportFolderPage& other) {
+        return other.has_suggestion && other.page_id == page.page_id &&
+               other.draft_text_sha256 == page.draft_text_sha256;
+      });
+      if (page.has_suggestion || match == source->pages.end()) continue;
+      const auto position = static_cast<std::size_t>(match - source->pages.begin());
+      const auto& recorded = source_manifest.at("pages").at(position).at("suggestion");
+      const auto text = read_file(match->suggestion_path);
+      if (source_import::sha256_text(text) != recorded.at("text_sha256").get<std::string>()) {
+        continue;
+      }
+      write_file(page.suggestion_path, text);
+      target_manifest.at("pages").at(index)["suggestion"] = recorded;
+      ++copied;
+    }
+    // Files first, manifest last: a file without its entry is generated again.
+    if (copied != 0U) replace_manifest(to, target_manifest);
+    return copied;
+  } catch (const nlohmann::json::exception&) {
+    return 0;
+  }
+}
+
 std::optional<ExportFolder> find_export_folder(const std::filesystem::path& project_root,
                                                const domain::ProjectConfig& config,
                                                const domain::SourceId& source_id) {
@@ -173,29 +239,12 @@ std::optional<ExportFolder> find_export_folder(const std::filesystem::path& proj
     std::error_code error;
     if (!std::filesystem::is_regular_file(record_path, error)) return std::nullopt;
     const auto record = nlohmann::json::parse(read_file(record_path));
-    ExportFolder folder{
-        .directory = domain::path_from_utf8(record.at("directory").get<std::string>()),
-        .source_version_id = {record.at("source_version_id").get<std::string>()},
-        .pages = {}};
-    if (!std::filesystem::is_regular_file(folder.directory / manifest_name, error)) {
-      return std::nullopt;
-    }
-    const auto manifest = nlohmann::json::parse(read_file(folder.directory / manifest_name));
     // Trust the manifest over the record: the folder is what a submit reads.
-    if (manifest.at("schema_version").get<int>() != 1 ||
-        manifest.at("source_id").get<std::string>() != source_id.value ||
-        manifest.at("source_version_id").get<std::string>() != folder.source_version_id.value) {
+    auto folder =
+        read_export_folder(domain::path_from_utf8(record.at("directory").get<std::string>()));
+    if (!folder || folder->source_id != source_id ||
+        folder->source_version_id.value != record.at("source_version_id").get<std::string>()) {
       return std::nullopt;
-    }
-    for (const auto& page : manifest.at("pages")) {
-      const auto page_number = page.at("page_number").get<std::uint32_t>();
-      folder.pages.push_back(
-          {.page_number = page_number,
-           .page_id = {page.at("page_id").get<std::string>()},
-           .has_suggestion =
-               page.contains("suggestion") &&
-               std::filesystem::is_regular_file(
-                   folder.directory / page_file_name(page_number, suggestion_extension), error)});
     }
     return folder;
   } catch (const nlohmann::json::exception&) {
