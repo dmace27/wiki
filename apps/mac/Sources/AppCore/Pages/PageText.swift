@@ -137,17 +137,25 @@ func sourceOffset(ofDrawn offset: Int, in drawn: String, source: String) -> Int 
   let drawn = Array(drawn.utf16), source = Array(source.utf16)
   let formula: UInt16 = 0xFFFC, dollar: UInt16 = 0x24
   if offset >= drawn.count { return source.count }
-  var place = 0
-  for unit in drawn.prefix(max(offset, 0)) {
-    if unit == formula {
-      // A drawn formula stands for everything between its dollar signs.
-      guard var end = source[place...].firstIndex(of: dollar) else { continue }
+  var place = 0, index = 0
+  while index < offset {
+    if drawn[index] == formula {
+      // Neighboring pieces are one formula, everything between its dollar signs.
+      var pieces = index
+      while pieces < drawn.count, drawn[pieces] == formula { pieces += 1 }
+      guard let start = source[place...].firstIndex(of: dollar) else { index = pieces; continue }
+      var end = start
       while end < source.count, source[end] == dollar { end += 1 }
       while end < source.count, source[end] != dollar { end += 1 }
       while end < source.count, source[end] == dollar { end += 1 }
+      // Partway through the pieces is about as far through the source.
+      if offset < pieces { return start + (end - start) * (offset - index) / (pieces - index) }
       place = end
-    } else if let match = source[place...].firstIndex(of: unit) {
-      place = match + 1  // skips hidden marks such as **
+      index = pieces
+    } else {
+      // Skips hidden marks such as **.
+      if let match = source[place...].firstIndex(of: drawn[index]) { place = match + 1 }
+      index += 1
     }
   }
   return place
