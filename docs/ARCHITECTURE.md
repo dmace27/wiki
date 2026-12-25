@@ -7,9 +7,11 @@ systems project. C++ does not make local-model inference or OCR substantially
 faster; those stages dominate latency. The architecture therefore prioritizes
 reliable integration, source provenance, and a stable local data model.
 
-Start with a CLI. A small review UI is a later local web application served by
-the compiler over loopback HTTP; do not build a general note editor or a native
-desktop UI for the MVP.
+There are two front ends over the same libraries and project files: the `kc` CLI
+and a native Mac app in `apps/mac`. The app replaced an earlier plan for a local
+web UI: the user wanted a real app, and one without a server or web view uses
+less memory beside a local model. It checks pages and approves articles. It is
+not a general note editor; Obsidian is.
 
 ## Stack
 
@@ -24,7 +26,7 @@ desktop UI for the MVP.
 | OCR | Tesseract adapter | Local typed-scan baseline; handwriting support remains replaceable. |
 | Local model | Ollama-compatible HTTP adapter | Initial local Gemma route; isolates model management from the compiler. |
 | Optional API model | `LanguageModel` adapter | Deferred; credentials come only from environment variables or OS keychain. |
-| Review UI | Local HTTP API + Svelte/TypeScript later | Used for page/text review and proposal approval, not article editing. |
+| Mac app | SwiftUI, over `libs/service` | Quick calls load a C++ library; long jobs run in the `kc-worker` helper process. See [the engine contract](../apps/mac/ENGINE.md) and [design spec](../apps/mac/DESIGN.md). |
 
 ## System flow
 
@@ -63,7 +65,7 @@ knowledge-compiler/
 │   ├── review/                     # Extraction correction and proposal review
 │   ├── vault/                      # Markdown rendering and atomic writes
 │   ├── search/                     # Concept/title/body search
-│   └── server/                     # Deferred loopback review API
+│   └── service/                    # JSON calls and jobs for the Mac app
 ├── migrations/
 ├── tests/
 │   ├── unit/

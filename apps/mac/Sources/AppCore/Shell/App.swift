@@ -4,7 +4,7 @@ import SwiftUI
 /// Launch options, for development and screenshots:
 ///   --demo [empty|normal|large]   invented project, nothing is saved
 ///   --project PATH                open this project
-///   --screen new|note:ID|article:ID
+///   --screen new|note:ID|article:ID, or settings|welcome|add for a snapshot
 ///   --appearance light|dark       --size WxH
 ///   --snapshot FILE.png           draw the window to a file and quit
 ///   --wait SECONDS                time to settle before the snapshot
@@ -13,6 +13,8 @@ struct LaunchOptions {
   var demo: DemoTransport.Size?
   var project: URL?
   var screen: Selection?
+  /// A view that normally opens on its own, drawn alone in a snapshot.
+  var panel: String?
   var appearance: NSAppearance?
   var size: CGSize?
   var snapshot: URL?
@@ -30,6 +32,7 @@ struct LaunchOptions {
       switch parts[0] {
       case "note" where parts.count == 2: self.screen = .note(parts[1])
       case "article" where parts.count == 2: self.screen = .article(parts[1])
+      case "settings", "welcome", "add": panel = parts[0]
       default: self.screen = .newArticles
       }
     }
@@ -51,6 +54,9 @@ public struct KnowledgeCompilerApp: App {
     }
     .windowStyle(.hiddenTitleBar)
     .defaultSize(width: 1180, height: 760)
+    .commands { AppCommands(app: delegate.app) }
+
+    Settings { SettingsView(app: delegate.app) }
   }
 }
 
@@ -71,7 +77,7 @@ public struct KnowledgeCompilerApp: App {
   func applicationDidFinishLaunching(_ notification: Notification) {
     let options = LaunchOptions.current
     NSApp.setActivationPolicy(options.snapshot == nil ? .regular : .accessory)
-    if let appearance = options.appearance { NSApp.appearance = appearance }
+    if let appearance = options.appearance { NSApp.appearance = appearance } else { Appearance.saved.apply() }
     app.selection = options.screen
     Task {
       await app.open()
@@ -84,7 +90,45 @@ public struct KnowledgeCompilerApp: App {
     if app.status != nil { Task { await app.refresh() } }
   }
 
+  func application(_ application: NSApplication, open urls: [URL]) { app.filesToAdd = urls }
+
+  func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    guard let job = app.jobs.running, !app.isDemo else { return .terminateNow }
+    let alert = NSAlert()
+    alert.messageText = "Stop working on \(job.noteName)?"
+    alert.informativeText = "Finished work is kept, and you can start again later."
+    alert.addButton(withTitle: "Keep working")
+    alert.addButton(withTitle: "Quit")
+    guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
+    app.jobs.stop(job.noteID)
+    return .terminateNow
+  }
+
+  /// With work running, closing the window leaves the app in the Dock.
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { app.jobs.running == nil }
+}
+
+struct AppCommands: Commands {
+  let app: AppModel
+  var body: some Commands {
+    CommandGroup(replacing: .newItem) {
+      Button("Add Notes…") { app.addRequest += 1 }.keyboardShortcut("o").disabled(app.status == nil)
+    }
+    CommandGroup(after: .textEditing) {
+      Button("Search") { app.searchRequest += 1 }.keyboardShortcut("k").disabled(app.status == nil)
+    }
+    CommandMenu("Go") {
+      Button("New Articles") { app.selection = .newArticles }.keyboardShortcut("1")
+        .disabled(app.status?.newArticles.isEmpty ?? true)
+      Button("Next Notes to Check") {
+        if let note = app.status?.notes.first(where: { $0.needsYou > 0 }) { app.selection = .note(note.noteId) }
+      }
+      .keyboardShortcut("2").disabled(!(app.status?.notes.contains { $0.needsYou > 0 } ?? false))
+      Divider()
+      Button("Open Vault in Obsidian") { if let path = app.status?.vaultPath { app.openInObsidian(path) } }
+        .keyboardShortcut("o", modifiers: [.command, .shift]).disabled(app.status == nil)
+    }
+  }
 }
 
 /// Where the user's project lives. One project is the normal case.
@@ -103,13 +147,23 @@ enum ProjectLocation {
 /// hosts the same root view in its own off-screen window, so it never takes
 /// focus from whoever is using the Mac.
 @MainActor enum Snapshot {
+  @ViewBuilder private static func root(_ app: AppModel) -> some View {
+    switch LaunchOptions.current.panel {
+    case "settings": SettingsView(app: app)
+    case "welcome":
+      Welcome(app: app, failure: EngineError(code: "invalid_project", message: "")).foregroundStyle(Color.theme(Theme.text)).font(Theme.body)
+    case "add": AddNotesSheet(pending: PendingImport([URL(fileURLWithPath: "/demo/Probability week 10.pdf")]), add: { _ in }, cancel: {})
+    default: MainWindow(app: app)
+    }
+  }
+
   static func take(_ file: URL, app: AppModel, size: CGSize?, wait: Double) async {
     let window = NSWindow(
       contentRect: NSRect(origin: NSPoint(x: -6000, y: 0), size: size ?? CGSize(width: 1180, height: 760)),
       styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
     window.titlebarAppearsTransparent = true
     window.titleVisibility = .hidden
-    window.contentView = NSHostingView(rootView: MainWindow(app: app))
+    window.contentView = NSHostingView(rootView: root(app))
     window.orderFrontRegardless()
     try? await Task.sleep(for: .seconds(wait))
     guard let view = window.contentView?.superview, let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { exit(1) }
