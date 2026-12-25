@@ -165,9 +165,9 @@ import Testing
       default: press(commands.randomElement(using: &random)!)
       }
       let shown = view.string.components(separatedBy: "\n")
-      #expect(shown.count == edit.text.lines.count)
-      guard let active = view.active, shown.count == edit.text.lines.count else { Issue.record("lost the caret"); return }
-      for line in active { #expect(shown[line] == edit.text.lines[line].text) }
+      guard shown.count == edit.text.lines.count, let active = view.active,
+        active.allSatisfy({ shown[$0] == edit.text.lines[$0].text })
+      else { Issue.record("The view shows \(shown), the text is \(edit.text.string)"); return }
     }
   }
 }

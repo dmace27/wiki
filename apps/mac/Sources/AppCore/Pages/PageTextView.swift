@@ -525,6 +525,11 @@ class PageTextView: NSTextView {
     isTracking = true
     super.mouseDown(with: event)
     isTracking = false
+    openSelectedLines()
+  }
+
+  /// The mouse button came up: show the source of the lines it chose.
+  func openSelectedLines() {
     let selected = selectedRange()
     let span = TextSpan(point(at: selected.location), point(at: selected.upperBound))
     edit?.endUndoGroup()

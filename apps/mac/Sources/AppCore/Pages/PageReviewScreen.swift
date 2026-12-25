@@ -212,8 +212,17 @@ private struct PageBar: View {
   }
 
   @ViewBuilder private var nextStep: some View {
-    if let page = review.page, review.needsUser(page) {
-      Button(edit.isEdited ? "Save" : page.state == .failed ? "Nothing on it" : "Looks right") { review.confirm() }
+    if let page = review.page, review.needsUser(page), page.state == .failed, !edit.isEdited, edit.text.isBlank {
+      // No key and no blue: whoever is pressing Cmd-Return down a notebook must
+      // not empty a page that has writing on it.
+      Button("Nothing on it") { review.confirm() }
+        .buttonStyle(.quiet).help("Mark this page as empty")
+    } else if let page = review.page, review.needsUser(page) {
+      Button(edit.isEdited ? "Save" : "Looks right") {
+        // Holding the keys down would confirm pages nobody has seen.
+        if NSApp.currentEvent?.type == .keyDown, NSApp.currentEvent?.isARepeat == true { return }
+        review.confirm()
+      }
         .buttonStyle(.primary)
         .keyboardShortcut(.return, modifiers: .command)
         .help(edit.isEdited ? "Save this page (⌘↩)" : "Mark this page checked (⌘↩)")
