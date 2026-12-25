@@ -1,0 +1,94 @@
+import Foundation
+import Observation
+
+/// Long work the user can start. Jobs run one at a time, because each may use
+/// most of the machine through the local model.
+public struct Job: Identifiable, Equatable, Sendable {
+  public enum Kind: Equatable, Sendable {
+    case read(retryFailed: Bool), suggest, findConcepts, write(titles: [String], version: String)
+  }
+  public let id = UUID()
+  public let kind: Kind
+  public let noteID: String
+  public let noteName: String
+  public var done = 0
+  public var total: Int?
+  public var fraction: Double? { total.flatMap { $0 > 0 ? Double(done) / Double($0) : nil } }
+
+  /// What is happening, in the user's words: "Reading page 4 of 58".
+  public var headline: String {
+    let step = total.map { min(done + 1, $0) }
+    let progress = zip(step, total).map { " \($0) of \($1)" } ?? "s"
+    switch kind {
+    case .read: return "Reading page\(progress)"
+    case .suggest: return "Transcribing page\(progress)"
+    case .findConcepts: return "Finding concepts"
+    case .write(let titles, _): return titles.count == 1 ? "Writing \(titles[0])" : "Writing article\(progress)"
+    }
+  }
+}
+
+private func zip<A, B>(_ a: A?, _ b: B?) -> (A, B)? { if let a, let b { (a, b) } else { nil } }
+
+@MainActor @Observable public final class JobCenter {
+  public private(set) var running: Job?
+  public private(set) var waiting: [Job] = []
+  /// Last failure per note, shown until that note's work runs again.
+  public private(set) var failures: [String: String] = [:]
+
+  @ObservationIgnored private var task: Task<Void, Never>?
+  @ObservationIgnored var start: (Job) -> AsyncThrowingStream<JobEvent, Error> = { _ in .init { $0.finish() } }
+  /// Something was saved; the app should look again.
+  @ObservationIgnored var onItem: (Job, JobEvent) -> Void = { _, _ in }
+  @ObservationIgnored var onFinish: (Job, _ succeeded: Bool) async -> Void = { _, _ in }
+  @ObservationIgnored var onIdle: () -> Void = {}
+
+  public func isBusy(_ noteID: String) -> Bool { job(for: noteID) != nil }
+  public func job(for noteID: String) -> Job? {
+    running?.noteID == noteID ? running : waiting.first { $0.noteID == noteID }
+  }
+
+  public func add(_ job: Job) {
+    // Pressing a button twice must not queue the same work twice.
+    if running?.noteID == job.noteID && running?.kind == job.kind { return }
+    if waiting.contains(where: { $0.noteID == job.noteID && $0.kind == job.kind }) { return }
+    failures[job.noteID] = nil
+    waiting.append(job)
+    runNext()
+  }
+
+  /// Stop this note's running and waiting work. What was finished stays saved.
+  public func stop(_ noteID: String) {
+    waiting.removeAll { $0.noteID == noteID }
+    if running?.noteID == noteID { task?.cancel() }
+  }
+
+  public func dismissFailure(_ noteID: String) { failures[noteID] = nil }
+
+  private func runNext() {
+    guard running == nil else { return }
+    guard !waiting.isEmpty else { return onIdle() }
+    let job = waiting.removeFirst()
+    running = job
+    task = Task {
+      var problem: String?
+      do {
+        for try await event in start(job) {
+          switch event.event {
+          case .progress:
+            running?.done = event.done ?? running?.done ?? 0
+            running?.total = event.total
+          case .item: onItem(job, event)
+          case .error: problem = event.error?.message
+          case .done: break
+          }
+        }
+      } catch { problem = error.localizedDescription }
+      let cancelled = Task.isCancelled
+      if let problem, !cancelled { failures[job.noteID] = problem }
+      await onFinish(job, problem == nil && !cancelled)
+      running = nil
+      runNext()
+    }
+  }
+}

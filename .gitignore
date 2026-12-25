@@ -9,6 +9,9 @@
 kc.json
 sources/
 .knowledge-compiler/
+# Code, not notes: "sources/" also matches "Sources/" on a case-insensitive disk.
+!/apps/mac/Sources/
+!/apps/mac/Vendor/SwiftMath/Sources/
 
 # Personal material must never reach this public repository.
 # .githooks/pre-commit also enforces these rules on tracked and force-added files.
