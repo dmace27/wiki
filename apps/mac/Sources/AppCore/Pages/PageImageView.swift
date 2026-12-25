@@ -31,7 +31,7 @@ struct PageImageView: NSViewRepresentable {
 final class PageScrollView: NSScrollView {
   /// Room around a fitted page.
   private static let margin: CGFloat = 16
-  /// Enough for close reading, and still under half of the image cache.
+  /// Enough for close reading, and still within the image cache.
   private static let zoomedPixelLimit = 3072
 
   let paper = Paper()
@@ -163,7 +163,10 @@ final class PageScrollView: NSScrollView {
       let new = CGFloat(image.width) / CGFloat(max(image.height, 1))
       if abs(new - aspect) > 0.005 { aspect = new; fitPaper() }
     }
-    paper.layer?.contents = image
+    // Core Animation keeps its own copy for as long as the image object lives.
+    // A new object over the same pixels lets that copy go with the page, where
+    // showing the cached one would double the cost of the whole cache.
+    paper.layer?.contents = image?.copy()
     CATransaction.commit()
   }
 

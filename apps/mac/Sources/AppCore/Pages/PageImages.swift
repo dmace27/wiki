@@ -5,7 +5,7 @@ import SwiftUI
 /// keeps recent ones in bounded memory.
 final class PageImages: @unchecked Sendable {
   static let shared = PageImages()
-  static let byteLimit = 64 << 20
+  static let byteLimit = 40 << 20
 
   private final class Decoded { let image: CGImage; init(_ image: CGImage) { self.image = image } }
   private let cache = NSCache<NSString, Decoded>()
