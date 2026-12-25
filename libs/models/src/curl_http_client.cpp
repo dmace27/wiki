@@ -96,9 +96,8 @@ void require_option(const CURLcode status) {
   }
 }
 
-}  // namespace
-
-HttpResponse CurlHttpClient::post_json(const HttpRequest& request) {
+/// One bounded request: a JSON POST, or a GET without a body.
+HttpResponse perform(const HttpRequest& request, const bool post) {
   bool timeout_exceeds_long = false;
   if constexpr (std::numeric_limits<long>::max() <
                 std::numeric_limits<std::uint32_t>::max()) {
@@ -118,15 +117,17 @@ HttpResponse CurlHttpClient::post_json(const HttpRequest& request) {
   ResponseBuffer response;
 
   // The adapter never configures credentials, cookies, redirects, proxies, or
-  // filesystem output. Its complete capability is one bounded JSON POST.
+  // filesystem output. Its complete capability is one bounded request.
   require_option(curl_easy_setopt(handle.get(), CURLOPT_URL, request.url.c_str()));
   require_option(curl_easy_setopt(handle.get(), CURLOPT_HTTPHEADER, headers.get()));
-  require_option(curl_easy_setopt(handle.get(), CURLOPT_POST, 1L));
-  require_option(curl_easy_setopt(
-      handle.get(), CURLOPT_POSTFIELDS, request.json_body.data()));
-  require_option(curl_easy_setopt(
-      handle.get(), CURLOPT_POSTFIELDSIZE_LARGE,
-      static_cast<curl_off_t>(request.json_body.size())));
+  if (post) {
+    require_option(curl_easy_setopt(handle.get(), CURLOPT_POST, 1L));
+    require_option(curl_easy_setopt(
+        handle.get(), CURLOPT_POSTFIELDS, request.json_body.data()));
+    require_option(curl_easy_setopt(
+        handle.get(), CURLOPT_POSTFIELDSIZE_LARGE,
+        static_cast<curl_off_t>(request.json_body.size())));
+  }
   require_option(curl_easy_setopt(
       handle.get(), CURLOPT_TIMEOUT,
       static_cast<long>(request.timeout_seconds)));
@@ -157,5 +158,11 @@ HttpResponse CurlHttpClient::post_json(const HttpRequest& request) {
       handle.get(), CURLINFO_RESPONSE_CODE, &status_code));
   return {status_code, std::move(response.body)};
 }
+
+}  // namespace
+
+HttpResponse CurlHttpClient::post_json(const HttpRequest& request) { return perform(request, true); }
+
+HttpResponse CurlHttpClient::get(const HttpRequest& request) { return perform(request, false); }
 
 }  // namespace kc::models

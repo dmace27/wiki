@@ -84,7 +84,7 @@ public final class DemoTransport: Transport, @unchecked Sendable {
   private func page(_ note: String, _ number: Int, handwritten: Bool, checked: Bool, suggested: Bool = true) -> JSON {
     let content = Self.lines[(number - 1) % Self.lines.count]
     let text = content.map(\.text).joined(separator: "\n")
-    var page: JSON = ["page_id": "pg_\(note)_\(number)", "page_number": number, "image_path": draw(note, number, content.map(\.text), handwritten)]
+    var page: JSON = ["page_id": "pg_\(note)_\(number)", "page_number": number, "image_path": ownCopy(draw(note, number, content.map(\.text), handwritten), note, number)]
     // One page in the invented notebook is blank and one couldn't be read.
     if handwritten, number == 7 { page["state"] = "blank"; page["text"] = "" }
     else if handwritten, number == 9, !checked { page["state"] = "failed"; page["text"] = "" }
@@ -108,6 +108,14 @@ public final class DemoTransport: Transport, @unchecked Sendable {
 
   private static func hash(_ text: String) -> String {
     SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+  }
+
+  /// A file of its own for each page, as real notes have, so image memory can be
+  /// measured honestly. Links cost nothing.
+  private func ownCopy(_ file: String, _ note: String, _ number: Int) -> String {
+    let link = folder.appendingPathComponent("\(note)-\(number).png").path
+    try? FileManager.default.linkItem(atPath: file, toPath: link)
+    return FileManager.default.fileExists(atPath: link) ? link : file
   }
 
   /// Draw a page once: ruled paper with a handwriting font, or plain type.

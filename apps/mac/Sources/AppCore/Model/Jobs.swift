@@ -38,6 +38,8 @@ private func zip<A, B>(_ a: A?, _ b: B?) -> (A, B)? { if let a, let b { (a, b) }
 
   @ObservationIgnored private var task: Task<Void, Never>?
   @ObservationIgnored var start: (Job) -> AsyncThrowingStream<JobEvent, Error> = { _ in .init { $0.finish() } }
+  /// Gets the Mac ready for a job, such as opening Ollama.
+  @ObservationIgnored var prepare: (Job) async -> Void = { _ in }
   /// Something was saved; the app should look again.
   @ObservationIgnored var onItem: (Job, JobEvent) -> Void = { _, _ in }
   @ObservationIgnored var onFinish: (Job, _ succeeded: Bool) async -> Void = { _, _ in }
@@ -63,6 +65,15 @@ private func zip<A, B>(_ a: A?, _ b: B?) -> (A, B)? { if let a, let b { (a, b) }
     if running?.noteID == noteID { task?.cancel() }
   }
 
+  /// Stop everything, as when another project opens: note IDs only mean
+  /// something in the project the work was started in.
+  func stopAll() async {
+    waiting = []
+    failures = [:]
+    task?.cancel()
+    await task?.value
+  }
+
   public func dismissFailure(_ noteID: String) { failures[noteID] = nil }
 
   private func runNext() {
@@ -72,18 +83,21 @@ private func zip<A, B>(_ a: A?, _ b: B?) -> (A, B)? { if let a, let b { (a, b) }
     running = job
     task = Task {
       var problem: String?
-      do {
-        for try await event in start(job) {
-          switch event.event {
-          case .progress:
-            running?.done = event.done ?? running?.done ?? 0
-            running?.total = event.total
-          case .item: onItem(job, event)
-          case .error: problem = event.error?.message
-          case .done: break
+      await prepare(job)
+      if !Task.isCancelled {
+        do {
+          for try await event in start(job) {
+            switch event.event {
+            case .progress:
+              running?.done = event.done ?? running?.done ?? 0
+              running?.total = event.total
+            case .item: onItem(job, event)
+            case .error: problem = event.error?.message
+            case .done: break
+            }
           }
-        }
-      } catch { problem = error.localizedDescription }
+        } catch { problem = error.localizedDescription }
+      }
       let cancelled = Task.isCancelled
       if let problem, !cancelled { failures[job.noteID] = problem }
       await onFinish(job, problem == nil && !cancelled)
