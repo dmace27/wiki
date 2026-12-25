@@ -9,7 +9,7 @@
 kc.json
 sources/
 .knowledge-compiler/
-# On a case-insensitive disk `sources/` also matches Swift's `Sources/`.
+# Code, not notes: "sources/" also matches "Sources/" on a case-insensitive disk.
 !/apps/mac/Sources/
 !/apps/mac/Vendor/SwiftMath/Sources/
 
