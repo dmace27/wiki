@@ -17,4 +17,6 @@ Changes to the original:
 - `\cancel` lines go a little past their content. They used to disappear behind
   the stroke of an italic x.
 - `MTTypesetter.swift`: Fira Math's `\vec` arrow is drawn larger, because it
-  looked like a dot.
+  looked like a dot. `\overrightarrow` finds its arrow in that font too.
+- `MTDisplayGenerator.swift`: scripts after a fence, matrix, or fraction sit at
+  its top and bottom, as in TeX, not at the height for a single letter.

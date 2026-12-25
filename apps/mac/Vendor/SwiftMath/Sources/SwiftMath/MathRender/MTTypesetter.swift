@@ -1812,6 +1812,10 @@ class MTTypesetter {
             // For arrow accents, use non-combining arrow glyphs (e.g., "arrowright")
             // These have larger horizontal variants than the combining versions
             accentGlyph = styleFont.get(glyphWithName: arrowGlyphName)
+            // Fira Math names its arrows by code point.
+            if accentGlyph == 0, let arrow = ["arrowright": "\u{2192}", "arrowleft": "\u{2190}", "arrowboth": "\u{2194}"][arrowGlyphName] {
+                accentGlyph = self.findGlyphForCharacterAtIndex(arrow.startIndex, inString: arrow)
+            }
         } else {
             // For regular accents, use Unicode character lookup
             let end = accent.nucleus.index(before: accent.nucleus.endIndex)

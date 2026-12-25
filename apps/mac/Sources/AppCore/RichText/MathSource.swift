@@ -351,7 +351,9 @@ struct MathSource {
       // Not stretched to its neighbors' height, but the same sign in the same place.
       let bar = try delimiter()
       guard ["|", "\\vert ", "\\mid ", "/"].contains(bar) else { throw Unsupported() }
-      return bar == "/" ? "/" : "\\mid "
+      if bar == "/" { return "/" }
+      symbols.removeLast()
+      return try self.command("mid")
     case "limits", "nolimits": return "\\\(name) "
     case "not":
       skipSpaces()
@@ -395,7 +397,9 @@ struct MathSource {
       let body = try argument()
       guard symbols.count > before else { throw Unsupported() }
       decorations += 1
-      return "\\\(name){\(body)}"
+      // Over one letter the wide accents look like the plain ones, which every font has.
+      let narrow = ["widehat": "hat", "widetilde": "tilde", "overrightarrow": "vec"][name]
+      return "\\\(symbols.count == before + 1 ? narrow ?? name : name){\(body)}"
     }
     if Self.decorating.contains(name) {
       decorations += 1

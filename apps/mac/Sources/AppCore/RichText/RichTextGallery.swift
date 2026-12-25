@@ -55,6 +55,7 @@ struct RichTextGallery: View {
     #"Math beside words: xH $xH$ 0123 $0123$ (a) $(a)$ p $p$ gy $gy$ = $=$"#,
     #"$\underbrace{a + b + c}_{n \text{ terms}}$, $\boxed{x = 3}$, $\cancel{x}$, $\sqrt[3]{x + \sqrt{y}}$, $\binom{n}{k}$"#,
     #"$\left( \frac{1}{1 + \frac{1}{x}} \right)^2 \left\{ x \middle| y \right\}$, $\bigl( \Bigl( \biggl( x$"#,
+    #"$\begin{pmatrix} 1 & 2 \\ 3 & 4 \end{pmatrix}^T$, $\overline{A}^c$, $(a+b)^2$, ${x}^2$, $\left(x\right)^2_1$, $\left[ \frac{x^3}{3} \right]_0^1$"#,
     #"$\widehat{ABC}$, $\overrightarrow{AB}$, $\widetilde{xyz}$, $\dot{x}$, $\ddot{x}$, $\mathfrak{g}$, $\mathcal{L}$, $\mathbf{x}$, $\bm{\beta}$, $\mathbb{1}_A$"#,
     #"$\begin{aligned} a &= b + c \\ &= d - e \\ &= \frac{f}{g} \end{aligned}$"#,
     #"$\sum_{\substack{i=1 \\ i \neq j}}^{n} a_i$, $\prod_{k} x_k$, $\max_{\theta} L(\theta)$, $\operatorname{Var}(X)$, $\arg\max_x f(x)$"#,
