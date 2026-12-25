@@ -700,7 +700,7 @@ TEST_CASE("the vault check speaks plainly", "[service]") {
   REQUIRE(issues.size() == 1U);
   CHECK(issues[0]["title"] == "Markov Chains");
   CHECK(issues[0]["message"] == "Search doesn't know your latest edits yet.");
-  CHECK(issues[0]["fix"] == "Update the search index.");
+  CHECK(issues[0]["fix"] == "Click Rebuild search.");
   CHECK(app->ok("vault.reindex") == json{{"reindexed", 1}, {"moved", 0}, {"skipped", 0}});
   CHECK(app->ok("vault.check")["issues"].empty());
 

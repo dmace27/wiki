@@ -201,7 +201,7 @@ struct IssueText {
 // user may have notes of their own in it. (The old file stays in the backups.)
 constexpr std::string_view restore_fix =
     "Copy your own notes out of the file, then bring back an earlier version. It replaces the whole file.";
-constexpr std::string_view reindex_fix = "Update the search index.";
+constexpr std::string_view reindex_fix = "Click Rebuild search.";
 
 constexpr std::array issue_texts{
     IssueText{"article_missing", "The file isn't in the vault anymore, or several files claim to be this article.",
