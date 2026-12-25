@@ -48,7 +48,6 @@ Every command accepts:
 | `kc vault check` | none | Read-only: report missing, moved, or duplicated articles, changed frontmatter or managed sections, stale search, broken source copies, and source-copy disk use. |
 | `kc vault reindex` | none | Rebuild search from the current article files, and record articles moved inside the vault. Writes no Markdown. |
 | `kc open` | `ARTICLE_ID` | Deferred platform integration to open a vault article in Obsidian. |
-| `kc serve` | `[--port PORT]` | Deferred loopback review/search UI server. |
 
 ## MVP workflow
 

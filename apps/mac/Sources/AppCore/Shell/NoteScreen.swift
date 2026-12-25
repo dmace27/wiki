@@ -96,7 +96,7 @@ struct NoteScreen: View {
         EmptyNote("Reading your notes", detail: "You can use other notes meanwhile.")
       } else {
         EmptyNote("These notes haven't been read yet") {
-          Button("Read \(note.name)") { app.start(.read(retryFailed: false), for: noteID) }
+          Button("Read notes") { app.start(.read(retryFailed: false), for: noteID) }
             .buttonStyle(.primary).keyboardShortcut(.return)
         }
       }

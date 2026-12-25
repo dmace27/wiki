@@ -19,16 +19,38 @@ struct Sidebar: View {
 
       searchField.padding(.horizontal, Theme.md).padding(.bottom, Theme.md)
 
-      ScrollView {
-        LazyVStack(alignment: .leading, spacing: 1) { rows }
-          .padding(.horizontal, Theme.sm).padding(.bottom, Theme.lg)
+      ScrollViewReader { scroller in
+        ScrollView {
+          LazyVStack(alignment: .leading, spacing: 1) { rows }
+            .padding(.horizontal, Theme.sm).padding(.bottom, Theme.lg)
+        }
+        .scrollIndicators(.never)
+        .focusable().focusEffectDisabled()
+        .onMoveCommand { direction in
+          guard let next = Self.neighbor(of: app.selection, direction, in: order) else { return }
+          app.selection = next
+          scroller.scrollTo(next)
+        }
       }
-      .scrollIndicators(.never)
     }
     .frame(width: Theme.sidebarWidth)
     .background(Color.theme(Theme.surface))
     .onChange(of: app.searchRequest) { searching = true }
     .task(id: query) { await search() }
+  }
+
+  /// Every row, top to bottom, as the arrow keys visit them.
+  private var order: [Selection] {
+    (query.isEmpty && app.status?.newArticles.isEmpty == false ? [.newArticles] : [])
+      + filtered(app.status?.notes ?? [], by: \.name).map { .note($0.noteId) }
+      + filtered(app.status?.articles ?? [], by: \.title).map { .article($0.articleId) }
+  }
+
+  static func neighbor(of current: Selection?, _ direction: MoveCommandDirection, in order: [Selection]) -> Selection? {
+    guard direction == .up || direction == .down, !order.isEmpty else { return nil }
+    guard let current, let index = order.firstIndex(of: current) else { return order.first }
+    let next = index + (direction == .down ? 1 : -1)
+    return order.indices.contains(next) ? order[next] : nil
   }
 
   private var searchField: some View {
@@ -60,7 +82,7 @@ struct Sidebar: View {
     if !notes.isEmpty {
       SidebarHeading("Notes")
       ForEach(notes) { note in
-        NoteRow(app: app, note: note)
+        NoteRow(app: app, note: note).id(Selection.note(note.noteId))
       }
     }
     let articles = filtered(app.status?.articles ?? [], by: \.title)
@@ -69,6 +91,7 @@ struct Sidebar: View {
       ForEach(articles) { article in
         SidebarRow(title: article.title, selected: app.selection == .article(article.articleId)) {
         } action: { app.selection = .article(article.articleId) }
+        .id(Selection.article(article.articleId))
       }
     }
     let mentions = hits.filter { hit in !articles.contains { $0.articleId == hit.articleId } }

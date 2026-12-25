@@ -67,6 +67,14 @@ import Testing
     #expect(app.jobs.failures["nt_stats"] == "Ollama isn't running.")
   }
 
+  @Test func arrowKeysWalkTheSidebarAndStopAtItsEnds() {
+    let order: [Selection] = [.newArticles, .note("a"), .article("b")]
+    #expect(Sidebar.neighbor(of: .newArticles, .down, in: order) == .note("a"))
+    #expect(Sidebar.neighbor(of: .article("b"), .down, in: order) == nil)
+    #expect(Sidebar.neighbor(of: nil, .down, in: order) == .newArticles)
+    #expect(Sidebar.neighbor(of: .note("a"), .left, in: order) == nil)
+  }
+
   @Test func pageRangesReadNaturally() {
     #expect(PageRange.text([3, 1, 2, 7]) == "1–3, 7")
     #expect(PageRange.text([4, 4]) == "4")
