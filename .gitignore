@@ -28,3 +28,7 @@ corrected-page*.txt
 
 # Python bytecode from running the benchmark scripts and tests.
 __pycache__/
+
+# Mac app build output.
+/apps/mac/.build/
+/apps/mac/dist/
