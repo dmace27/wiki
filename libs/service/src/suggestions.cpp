@@ -26,10 +26,28 @@ const review::ExportFolderPage* find_exported(const review::ExportFolder& folder
   return found == folder.pages.end() ? nullptr : &*found;
 }
 
+/// The newest folder the app made in this project about this version.
+std::optional<review::ExportFolder> newest_app_folder(const Project& project, const NoteVersion& note) {
+  std::optional<review::ExportFolder> newest;
+  std::error_code error;
+  for (const auto& entry : std::filesystem::directory_iterator(app_folders(project, note.id), error)) {
+    if (entry.is_symlink() || !entry.is_directory()) continue;
+    auto folder = review::read_export_folder(entry.path());
+    if (!folder || folder->source_id != note.id || folder->source_version_id != note.version) continue;
+    // Folders are named by ULID, so names sort by age.
+    if (!newest || folder->directory.filename() > newest->directory.filename()) newest = std::move(folder);
+  }
+  return newest;
+}
+
 /// The last exported folder, if it is about this version of the note.
 std::optional<review::ExportFolder> current_folder(const Project& project, const NoteVersion& note) {
   auto folder = review::find_export_folder(project.root, project.config, note.id);
-  if (folder && folder->source_version_id != note.version) return std::nullopt;
+  if (folder && folder->source_version_id != note.version) folder.reset();
+  // The record holds an absolute path. After the project was moved or copied
+  // it names nothing, or the other copy's folder; use this project's own.
+  auto own = newest_app_folder(project, note);
+  if (own && (!folder || own->directory.filename() == folder->directory.filename())) return own;
   return folder;
 }
 
