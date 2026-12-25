@@ -473,6 +473,14 @@ TEST_CASE("suggestions live in a folder the app cleans up", "[service]") {
   CHECK(suggestion["flags"][0]["line"] == 1);
   CHECK(suggestion["flags"][0]["reasons"].dump().find("51") != std::string::npos);
 
+  // They stay when the project folder is copied or moved.
+  const auto home = app->project;
+  app->project = home.parent_path() / "copy";
+  fs::copy(home, app->project, fs::copy_options::recursive);
+  CHECK(app->page(note, 2)["suggestion"] == suggestion);
+  fs::rename(home, home.parent_path() / "gone");
+  CHECK(app->page(note, 2)["suggestion"] == suggestion);
+
   const auto asked = app->ollama->count("/api/chat");
   CHECK(app->done("notes.suggest", {{"note_id", note}}) == json{{"suggested", 0}, {"failed", 0}});
   CHECK(app->ollama->count("/api/chat") == asked);
