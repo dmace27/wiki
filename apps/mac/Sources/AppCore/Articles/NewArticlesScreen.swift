@@ -10,26 +10,24 @@ struct NewArticlesScreen: View {
   var body: some View {
     GeometryReader { space in
       let panelOpen = citations.selectedID != nil
-      VStack(spacing: 0) {
-        HStack(spacing: 0) {
-          if let article = inbox.selected {
-            if inbox.waiting.count > 1, ReadingLayout.fitsList(in: space.size.width, panelOpen: panelOpen) {
-              list.frame(width: ReadingLayout.list)
-              Edge(.vertical)
-            }
-            NewArticleView(app: app, article: article, citations: citations)
-            if panelOpen {
-              Edge(.vertical)
-              CitationPanel(citations: citations).frame(width: ReadingLayout.panel(in: space.size.width))
-            }
-          } else if inbox.loaded {
-            nothingWaiting
+      HStack(spacing: 0) {
+        if let article = inbox.selected {
+          if inbox.waiting.count > 1, ReadingLayout.fitsList(in: space.size.width, panelOpen: panelOpen) {
+            list.frame(width: ReadingLayout.list)
+            Edge(.vertical)
           }
+          NewArticleView(app: app, article: article, citations: citations)
+          if panelOpen {
+            Edge(.vertical)
+            CitationPanel(citations: citations).frame(width: ReadingLayout.panel(in: space.size.width))
+          }
+        } else if inbox.loaded {
+          nothingWaiting
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        news
       }
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
+    .background { undoKey }
     .background(Color.theme(Theme.surface))
     .readingKeys(press)
     .task(id: app.status?.newArticles) {
@@ -106,19 +104,11 @@ struct NewArticlesScreen: View {
     }
   }
 
-  /// A discard that can still be undone, or trouble with another article.
-  @ViewBuilder private var news: some View {
-    if let notice = inbox.notice {
-      BottomLine(text: notice.message, button: "Show") { inbox.select(notice.articleID) }
-    }
-    if let last = inbox.discarded.last {
-      let count = inbox.discarded.count
-      BottomLine(text: count == 1 ? "Discarded \(last.title)" : "Discarded \(count) articles", button: "Undo", help: "Undo (⌘Z)") { inbox.undoDiscard() }
-        .background {
-          // Its own button, so that Command-Z still undoes typing elsewhere.
-          Button("") { if let field = TypingField.current { field.undoManager?.undo() } else { inbox.undoDiscard() } }
-            .keyboardShortcut("z").opacity(0).accessibilityHidden(true)
-        }
+  /// Command-Z for the Undo in the toast. Typing elsewhere keeps its own undo.
+  @ViewBuilder private var undoKey: some View {
+    if !inbox.discarded.isEmpty {
+      Button("") { if let field = TypingField.current { field.undoManager?.undo() } else { inbox.undoDiscard() } }
+        .keyboardShortcut("z").opacity(0).accessibilityHidden(true)
     }
   }
 }

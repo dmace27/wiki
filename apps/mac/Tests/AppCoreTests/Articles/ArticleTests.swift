@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 @testable import AppCore
@@ -120,19 +121,19 @@ private func failed(_ code: String, _ message: String) -> [String: Any] { ["ok":
     var list = spy.waiting()
     list[0]["markdown"] = "# Bayes' rule\n\nWritten again."
     list[0]["token"] = "fresh"
-    spy.override("articles.new") { _ in ok(["articles": list]) }
+    spy.override("articles.new") { [list] _ in ok(["articles": list]) }
+    spy.override("articles.add") { _ in ok(["results": [["proposal_id": "prp_bayes", "added": false, "error": "It changed."]]]) }
     inbox.readingTime = .seconds(60)
     await inbox.addSelected()?.value
     // The user has moved on, so they are told rather than moved.
     #expect(inbox.selectedID == "prp_total")
-    #expect(inbox.notice?.articleID == "prp_bayes")
+    #expect(app.toast?.message == "Bayes' rule wasn't added.")
     #expect(ids.first == "prp_bayes")
     #expect(inbox.readArticles.isEmpty)
-    inbox.select("prp_bayes")
+    app.toast?.action?.run()
     let now = try #require(inbox.selected)
     #expect(now.token == "fresh")
     #expect(inbox.wasReplaced(now))
-    #expect(inbox.notice == nil)
     #expect(inbox.failure(of: now) == nil)
     #expect(inbox.addedCount == 0)
   }
@@ -183,7 +184,7 @@ private func failed(_ code: String, _ message: String) -> [String: Any] { ["ok":
     spy.override("articles.add") { _ in failed("internal", "The project is busy. Try again.") }
     await inbox.addSelected()?.value
     #expect(ids == ["prp_bayes", "prp_total", "prp_ind"])
-    #expect(inbox.notice?.message == "Bayes' rule wasn't added.")
+    #expect(app.toast?.message == "Bayes' rule wasn't added.")
     inbox.select("prp_bayes")
     #expect(inbox.selected.flatMap(inbox.failure) == "The project is busy. Try again.")
   }
@@ -237,7 +238,9 @@ private func failed(_ code: String, _ message: String) -> [String: Any] { ["ok":
     #expect(inbox.selectedID == "prp_total")
     await inbox.load()
     #expect(ids == ["prp_total", "prp_ind"], "Stays hidden when the list loads again")
-    inbox.undoDiscard()
+    #expect(app.toast?.message == "Discarded Bayes' rule")
+    app.toast?.action?.run()
+    #expect(app.toast == nil)
     #expect(ids == ["prp_bayes", "prp_total", "prp_ind"])
     #expect(inbox.selectedID == "prp_bayes")
     inbox.finishBeforeQuitting()
@@ -286,7 +289,7 @@ private func failed(_ code: String, _ message: String) -> [String: Any] { ["ok":
     inbox.discardSelected()
     await inbox.commitDiscards()?.value
     #expect(ids == ["prp_bayes", "prp_total", "prp_ind"])
-    #expect(inbox.notice?.message == "Bayes' rule wasn't discarded. The project is busy.")
+    #expect(app.toast?.message == "Bayes' rule wasn't discarded. The project is busy.")
   }
 
   @Test func anEmptyProjectHasNothingSelected() async throws {

@@ -21,7 +21,8 @@ public final class DemoTransport: Transport, @unchecked Sendable {
   /// `step` is how long one page or article takes in a pretend job.
   public init(_ size: Size = .normal, step: TimeInterval = 0.4) {
     self.step = step
-    folder = FileManager.default.temporaryDirectory.appendingPathComponent("kc-demo-\(getpid())-\(UUID().uuidString.prefix(6))")
+    // Shared by every demo in this process: tests make many, and drawing is slow.
+    folder = FileManager.default.temporaryDirectory.appendingPathComponent("kc-demo-\(getpid())")
     try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     if size != .empty { fill(large: size == .large) }
   }
@@ -152,9 +153,12 @@ public final class DemoTransport: Transport, @unchecked Sendable {
         context.restoreGState()
       }
     }
-    if let image = context.makeImage(), let destination = CGImageDestinationCreateWithURL(file as CFURL, "public.png" as CFString, 1, nil) {
+    // Move it into place whole, so another demo never sees half a page.
+    let draft = folder.appendingPathComponent(UUID().uuidString)
+    if let image = context.makeImage(), let destination = CGImageDestinationCreateWithURL(draft as CFURL, "public.png" as CFString, 1, nil) {
       CGImageDestinationAddImage(destination, image, nil)
       CGImageDestinationFinalize(destination)
+      _ = rename(draft.path, file.path)
     }
     return file.path
   }
@@ -290,6 +294,7 @@ public final class DemoTransport: Transport, @unchecked Sendable {
                          ["name": "Page model", "outcome": "warning", "detail": "qwen3.8:27b isn't installed", "hint": "Run: ollama pull qwen3.8:27b"]]]
     case "project.settings", "project.save_settings":
       return ["write_model": params["write_model"] ?? "gemma3:12b", "page_model": params["page_model"] ?? "qwen3.8:27b", "installed_models": ["gemma3:12b", "qwen3.8:27b"], "ollama_running": true]
+    case "project.release_models": return [:]
     case "notes.import":
       let handwritten = params["handwritten"] as! Bool
       return ["files": (params["paths"] as! [String]).map { path -> JSON in

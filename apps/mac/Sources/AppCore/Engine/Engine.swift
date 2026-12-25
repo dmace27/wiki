@@ -98,6 +98,9 @@ public final class Engine: Sendable {
                    ["write_model": .string(writeModel), "page_model": .string(pageModel)])
   }
 
+  /// Free the memory the local models hold. Best effort.
+  public func releaseModels() async { let _: Nothing? = try? await call("project.release_models") }
+
   // MARK: Notes
 
   public func importFiles(_ files: [URL], handwritten: Bool) async throws -> ImportResults {

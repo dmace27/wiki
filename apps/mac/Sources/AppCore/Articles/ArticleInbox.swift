@@ -18,13 +18,6 @@ import Observation
   /// Sent to the engine, not answered yet. Hidden, because it nearly always works.
   private(set) var adding: Set<String> = []
   private(set) var addedCount = 0
-  /// Something went wrong with an article that isn't on screen.
-  private(set) var notice: Notice?
-
-  struct Notice: Equatable {
-    var articleID: String
-    var message: String
-  }
 
   /// Why adding an article failed, shown with the article.
   private var failures: [String: String] = [:]
@@ -54,6 +47,7 @@ import Observation
   @ObservationIgnored private var isOnScreen = false
   @ObservationIgnored private var lookTask: Task<Void, Never>?
   @ObservationIgnored private var undoTask: Task<Void, Never>?
+  @ObservationIgnored private var undoToast: UUID?
   /// Engine calls that must finish before the app may quit.
   @ObservationIgnored private let unfinished = DispatchGroup()
   @ObservationIgnored private var quitObserver: NSObjectProtocol?
@@ -61,7 +55,8 @@ import Observation
   /// How long an article is on screen before it counts as read, so that moving
   /// through the list with the arrow keys doesn't count.
   @ObservationIgnored var readingTime = Duration.seconds(1)
-  @ObservationIgnored var undoTime = Duration.seconds(6)
+  /// A little longer than a toast stays, so its Undo always works.
+  @ObservationIgnored var undoTime = Duration.seconds(5)
   /// An article in a window behind another app isn't being read.
   @ObservationIgnored var userIsHere: @MainActor () -> Bool = { NSApplication.shared.isActive }
 
@@ -115,7 +110,6 @@ import Observation
     articles = []
     loaded = false
     selectedID = nil
-    notice = nil
     addedCount = 0
     adding = []
     failures = [:]
@@ -145,7 +139,6 @@ import Observation
     if let selectedID { changed.remove(selectedID) }
     selectedID = id
     marksChanges = true
-    if notice?.articleID == id { notice = nil }
     startLooking()
   }
 
@@ -196,7 +189,6 @@ import Observation
     guard !requested.isEmpty else { return nil }
     let ids = Set(requested.map(\.proposalId))
     for id in ids { failures[id] = nil }
-    if let notice, ids.contains(notice.articleID) { self.notice = nil }
     moveOn { adding.formUnion(ids) }
     let engine = engine
     let call = beforeQuitting { try await engine.add(requested) }
@@ -246,12 +238,17 @@ import Observation
     }
     let failed = waiting.filter { problems[$0.proposalId] != nil }
     guard let first = failed.first else { return }
-    if selected == nil { return select(first.proposalId) }
-    // The user is already reading the next article. Tell them, don't move them.
-    guard first.proposalId != selectedID else { return }
-    notice = Notice(
-      articleID: first.proposalId,
-      message: failed.count == 1 ? "\(first.title) wasn't added." : "\(failed.count) articles weren't added.")
+    if selected == nil { select(first.proposalId) }
+    // The user is usually reading something else by now. Tell them, don't move them.
+    if isOnScreen, first.proposalId == selectedID { return }
+    report(failed.count == 1 ? "\(first.title) wasn't added." : "\(failed.count) articles weren't added.", about: first)
+  }
+
+  private func report(_ message: String, about article: NewArticle) {
+    app?.toast = Toast(message: message, isError: true, action: ("Show", { [weak self] in
+      self?.app?.selection = .newArticles
+      self?.select(article.proposalId)
+    }))
   }
 
   // MARK: Discarding
@@ -259,27 +256,38 @@ import Observation
   /// Hide the article now and tell the engine once it can't be undone anymore.
   func discardSelected() {
     guard let article = selected else { return }
-    if notice?.articleID == article.proposalId { notice = nil }
     moveOn { discarded.append(article) }
     undoTask?.cancel()
     undoTask = Task { [weak self, undoTime] in
       try? await Task.sleep(for: undoTime)
       if !Task.isCancelled { self?.commitDiscards() }
     }
+    app?.toast = Toast(
+      message: discarded.count == 1 ? "Discarded \(article.title)" : "Discarded \(discarded.count) articles",
+      action: ("Undo", { [weak self] in self?.undoDiscard() }))
+    undoToast = app?.toast?.id
   }
 
   /// Bring back everything discarded in the last few seconds.
   func undoDiscard() {
     undoTask?.cancel()
     undoTask = nil
+    clearUndoToast()
     let last = discarded.last?.proposalId
     discarded = []
     if let last { select(last) }
   }
 
+  /// The offer to undo must never outlive the ability to.
+  private func clearUndoToast() {
+    if let undoToast, app?.toast?.id == undoToast { app?.toast = nil }
+    undoToast = nil
+  }
+
   @discardableResult func commitDiscards() -> Task<Void, Never>? {
     undoTask?.cancel()
     undoTask = nil
+    clearUndoToast()
     guard !discarded.isEmpty else { return nil }
     let engine = engine
     let calls = discarded.map { article in
@@ -297,7 +305,7 @@ import Observation
         settled.subtract(failed.map(\.0.proposalId))
         await load()
         if waiting.contains(where: { $0.proposalId == article.proposalId }) {
-          notice = Notice(articleID: article.proposalId, message: "\(article.title) wasn't discarded. \(error.localizedDescription)")
+          report("\(article.title) wasn't discarded. \(error.localizedDescription)", about: article)
         }
       }
       await app?.refresh()

@@ -53,26 +53,6 @@ struct ArticleMessage: View {
   }
 }
 
-/// One line along the bottom about something that just happened.
-struct BottomLine: View {
-  let text: String
-  let button: String
-  var help = ""
-  let action: () -> Void
-  var body: some View {
-    VStack(spacing: 0) {
-      Edge(.horizontal)
-      HStack(spacing: Theme.sm) {
-        Text(text).lineLimit(1).truncationMode(.middle)
-        Button(button, action: action).buttonStyle(.quiet).foregroundStyle(Color.theme(Theme.primary)).help(help)
-        Spacer(minLength: 0)
-      }
-      .padding(.leading, Theme.xl).padding(.trailing, Theme.lg).frame(height: 48)
-    }
-    .background(Color.theme(Theme.surface))
-  }
-}
-
 /// A row in the narrow list at the left of an article.
 struct ReadingListRow: View {
   let title: String
@@ -152,7 +132,8 @@ private struct ReadingKeys: ViewModifier {
       }
       .onAppear {
         // Whoever is moving through the sidebar with the arrow keys keeps them.
-        if NSApp?.currentEvent?.type != .keyDown { focused = true }
+        let event = NSApp?.currentEvent
+        if event?.type != .keyDown || ![125, 126].contains(event?.keyCode ?? 0) { focused = true }
       }
   }
 }

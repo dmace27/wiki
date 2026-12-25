@@ -109,12 +109,12 @@ import Observation
 }
 
 extension ArticleHistory.Revision {
-  /// "December 20, 2026 at 6:04 PM", in the user's own format.
+  /// "Dec 20, 2026 at 6:04 PM", in the user's own format.
   var date: String { Self.format(appliedAt) }
 
   static func format(_ timestamp: String) -> String {
     let parsed = (try? Date(timestamp, strategy: .iso8601))
       ?? (try? Date(timestamp, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)))
-    return parsed?.formatted(date: .long, time: .shortened) ?? timestamp
+    return parsed?.formatted(date: .abbreviated, time: .shortened) ?? timestamp
   }
 }

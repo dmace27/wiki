@@ -100,7 +100,7 @@ private struct HistoryView: View {
         ScrollView {
           LazyVStack(spacing: 2) {
             ForEach(history.versions) { version in
-              ReadingListRow(title: version.date, caption: version.current ? "This version" : nil, isSelected: version.id == history.selectedID) {
+              ReadingListRow(title: version.date, caption: version.current ? "Current" : nil, isSelected: version.id == history.selectedID) {
                 Task { await history.select(version.id) }
               }
             }

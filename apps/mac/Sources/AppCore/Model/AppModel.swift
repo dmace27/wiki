@@ -11,6 +11,7 @@ public struct Toast: Equatable, Identifiable {
   public let id = UUID()
   public var message: String
   public var isError = false
+  public var action: (title: String, run: @MainActor () -> Void)?
   public static func == (a: Toast, b: Toast) -> Bool { a.id == b.id }
 }
 
@@ -19,13 +20,21 @@ public struct Toast: Equatable, Identifiable {
   public private(set) var engine: Engine
   public private(set) var status: ProjectStatus?
   /// Set when the project can't be opened; the window shows it instead of content.
-  public private(set) var openFailure: String?
+  public private(set) var openFailure: EngineError?
   public let jobs = JobCenter()
   public var selection: Selection?
   public var toast: Toast?
   /// Articles waiting for a yes. Kept here so reading progress and a discard
   /// that can still be undone outlive the screen.
   @ObservationIgnored private(set) lazy var inbox = ArticleInbox(app: self)
+  /// Files from the Dock or Finder, waiting for the window to ask about them.
+  var filesToAdd: [URL] = []
+  /// Counters the menu bar bumps to reach views that own the behavior.
+  var addRequest = 0
+  var searchRequest = 0
+  static let releaseKey = "releasesModels"
+  /// Keeps the Mac awake while a job runs, and only then.
+  @ObservationIgnored private var activity: NSObjectProtocol?
   @ObservationIgnored let isDemo: Bool
   @ObservationIgnored private let makeTransport: () -> Transport
 
@@ -43,6 +52,7 @@ public struct Toast: Equatable, Identifiable {
     }
     jobs.onItem = { [unowned self] _, _ in Task { await refresh() } }
     jobs.onFinish = { [unowned self] job, succeeded in await finished(job, succeeded: succeeded) }
+    jobs.onIdle = { [unowned self] in becameIdle() }
   }
 
   // MARK: Project
@@ -54,14 +64,25 @@ public struct Toast: Equatable, Identifiable {
       if selection == nil { selection = firstThingToDo }
     } catch {
       status = nil
-      openFailure = error.localizedDescription
+      openFailure = error as? EngineError ?? EngineError(code: "internal", message: error.localizedDescription)
     }
   }
 
+  /// Create a project in this folder, or bring an existing one up to date.
   public func switchProject(to url: URL) async {
     engine = Engine(project: url, transport: makeTransport())
     selection = nil
     await open(create: true)
+    if openFailure == nil, !isDemo { ProjectLocation.saved = url }
+  }
+
+  /// Open an existing project. A folder without one leads to the welcome
+  /// screen, which asks before creating anything.
+  public func openProject(_ url: URL) async {
+    engine = Engine(project: url, transport: makeTransport())
+    selection = nil
+    await open()
+    if openFailure == nil, !isDemo { ProjectLocation.saved = url }
   }
 
   /// Read the project again. Called when the app comes to the front and after
@@ -101,6 +122,10 @@ public struct Toast: Equatable, Identifiable {
   }
 
   public func start(_ kind: Job.Kind, for noteID: String) {
+    if activity == nil {
+      activity = ProcessInfo.processInfo.beginActivity(options: .idleSystemSleepDisabled, reason: "Working on notes")
+    }
+    if !isDemo { Notifier.prepare() }
     jobs.add(Job(kind: kind, noteID: noteID, noteName: note(noteID)?.name ?? ""))
   }
 
@@ -111,6 +136,22 @@ public struct Toast: Equatable, Identifiable {
     // transcription, so the user returns to pages that are ready to check.
     if case .read = job.kind, note.handwritten, note.withoutSuggestion > 0 {
       start(.suggest, for: note.noteId)
+      return
+    }
+    guard !isDemo, !NSApp.isActive else { return }
+    switch job.kind {
+    case .read, .suggest:
+      if note.needsYou > 0 { Notifier.tell("\(note.name) is ready to check", "\(note.needsYou) pages") }
+    case .findConcepts: Notifier.tell("Concepts found in \(note.name)", "Choose which to write about")
+    case .write: Notifier.tell("New articles are ready", "From \(note.name)")
+    }
+  }
+
+  private func becameIdle() {
+    if let activity { ProcessInfo.processInfo.endActivity(activity) }
+    activity = nil
+    if !isDemo, UserDefaults.standard.object(forKey: Self.releaseKey) as? Bool ?? true {
+      Task { await engine.releaseModels() }
     }
   }
 
