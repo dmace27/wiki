@@ -270,6 +270,13 @@ class ReviewService {
       const std::optional<domain::PageId>& expected_page_id = std::nullopt,
       const std::optional<std::string>& expected_text_sha256 = std::nullopt) const;
 
+  /// Record a person's judgement that a page has nothing on it, for pages
+  /// extraction couldn't read or misread. It then counts as `blank`: it needs
+  /// no review and is never sent to a model. A later correction undoes it.
+  [[nodiscard]] PageCorrectionResult mark_page_blank(
+      const domain::SourceId& source_id, std::uint32_t page_number,
+      const domain::PageId& expected_page_id, const std::string& expected_text_sha256) const;
+
   /// Compare reviewer text with the current draft without changing state.
   /// Applies the same text validation as `correct_page_text`. When
   /// `expected_text_sha256` is given, a draft that has since changed fails
@@ -342,6 +349,13 @@ class ReviewService {
                        std::optional<std::string> reason = std::nullopt) const;
 
  private:
+  /// Shared by corrections and blank marks: keep referenced evidence, check
+  /// the caller's expectations, and store the page under a new revision.
+  [[nodiscard]] PageCorrectionResult store_page_text(
+      const domain::SourceId& source_id, std::uint32_t page_number, const std::string& text,
+      domain::TextStatus status, const std::optional<domain::PageId>& expected_page_id,
+      const std::optional<std::string>& expected_text_sha256) const;
+
   std::filesystem::path project_root_;
   domain::ProjectConfig config_;
 };

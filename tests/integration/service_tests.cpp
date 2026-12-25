@@ -409,7 +409,6 @@ TEST_CASE("saving a page needs the exact page that was shown", "[service]") {
   CHECK(shown["state"] == "to_check");
   CHECK(fs::is_regular_file(shown["image_path"].get<std::string>()));
 
-  app->fails("notes.save_page", App::save_params(note, shown, " \n"), "invalid_input");
   const auto saved = app->ok("notes.save_page", App::save_params(note, shown, "Checked text"))["page"];
   CHECK(saved["state"] == "checked");
   CHECK(saved["text"] == "Checked text");
@@ -425,6 +424,15 @@ TEST_CASE("saving a page needs the exact page that was shown", "[service]") {
   const auto failed = app->page(note, 4);
   CHECK(failed["state"] == "failed");
   CHECK(app->ok("notes.save_page", App::save_params(note, failed, "Typed by hand"))["page"]["state"] == "checked");
+
+  // Saving no text says the page is empty. It can still be typed in later,
+  // and an outdated view can't empty a page.
+  const auto third = app->page(note, 3);
+  const auto emptied = app->ok("notes.save_page", App::save_params(note, third, " \n"))["page"];
+  CHECK(emptied["state"] == "blank");
+  CHECK(emptied["text"] == "");
+  app->fails("notes.save_page", App::save_params(note, third, ""), "changed");
+  CHECK(app->ok("notes.save_page", App::save_params(note, emptied, "Words after all"))["page"]["state"] == "checked");
 
   auto absent = App::save_params(note, saved, "x");
   absent["page_number"] = 9;

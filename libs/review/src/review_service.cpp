@@ -469,6 +469,22 @@ PageCorrectionResult ReviewService::correct_page_text(
                       "page number must be at least 1");
   }
   validate_correction_text(corrected_text);
+  return store_page_text(source_id, page_number, corrected_text, domain::TextStatus::reviewed,
+                         expected_page_id, expected_text_sha256);
+}
+
+PageCorrectionResult ReviewService::mark_page_blank(
+    const domain::SourceId& source_id, const std::uint32_t page_number,
+    const domain::PageId& expected_page_id, const std::string& expected_text_sha256) const {
+  return store_page_text(source_id, page_number, "", domain::TextStatus::blank, expected_page_id,
+                         expected_text_sha256);
+}
+
+PageCorrectionResult ReviewService::store_page_text(
+    const domain::SourceId& source_id, const std::uint32_t page_number,
+    const std::string& text, const domain::TextStatus status,
+    const std::optional<domain::PageId>& expected_page_id,
+    const std::optional<std::string>& expected_text_sha256) const {
   validate_expected_hash(expected_text_sha256);
 
   static_cast<void>(read_config(project_root_));
@@ -499,7 +515,7 @@ PageCorrectionResult ReviewService::correct_page_text(
       throw ReviewError(ReviewErrorKind::invalid_state, "page changed during review; inspect it again");
     }
 
-    if (page.text(2) == "reviewed" && page.text(1) == source_import::sha256_text(corrected_text)) {
+    if (page.text(2) == domain::to_string(status) && page.text(1) == source_import::sha256_text(text)) {
       transaction.commit();
       return {.source_id = source.source_id, .source_version_id = source.version_id,
               .page_id = page_id, .page_number = page_number, .text_sha256 = page.text(1)};
@@ -523,15 +539,16 @@ PageCorrectionResult ReviewService::correct_page_text(
       static_cast<void>(copy.step());
     }
 
-    const auto hash = source_import::sha256_text(corrected_text);
+    const auto hash = source_import::sha256_text(text);
     Statement update(
         database.native_handle(),
-        "UPDATE source_pages SET text = ?, text_status = 'reviewed', "
+        "UPDATE source_pages SET text = ?, text_status = ?, "
         "evidence_revision = evidence_revision + 1, text_sha256 = ? WHERE page_id = ? AND source_version_id = ?");
-    update.bind_text(1, corrected_text);
-    update.bind_text(2, hash);
-    update.bind_text(3, corrected_page_id.value);
-    update.bind_text(4, source.version_id.value);
+    update.bind_text(1, text);
+    update.bind_text(2, domain::to_string(status));
+    update.bind_text(3, hash);
+    update.bind_text(4, corrected_page_id.value);
+    update.bind_text(5, source.version_id.value);
     static_cast<void>(update.step());
     if (sqlite3_changes(database.native_handle()) != 1) {
       throw ReviewError(ReviewErrorKind::state_error,

@@ -278,9 +278,8 @@ Json save_page(const Request& request) {
   const auto page_id = request.text("page_id");
   const auto expected = request.text("expected_text_sha256");
   const auto text = request.text("text");
-  if (std::ranges::all_of(text, [](const char c) { return std::isspace(static_cast<unsigned char>(c)) != 0; })) {
-    throw ServiceError(Code::invalid_input, "The page has no text yet. Type what it says, then save it.");
-  }
+  const bool blank =
+      std::ranges::all_of(text, [](const char c) { return std::isspace(static_cast<unsigned char>(c)) != 0; });
   if (text.find('\0') != std::string::npos) {
     throw ServiceError(Code::invalid_input, "The text contains a character that can't be saved.");
   }
@@ -301,8 +300,9 @@ Json save_page(const Request& request) {
   if (!is_expected(before)) throw moved_on;
   try {
     // The library checks both again under the write lock.
-    static_cast<void>(review::ReviewService(project.root)
-                          .correct_page_text(note.id, number, text, domain::PageId{page_id}, expected));
+    const review::ReviewService service(project.root);
+    static_cast<void>(blank ? service.mark_page_blank(note.id, number, domain::PageId{page_id}, expected)
+                            : service.correct_page_text(note.id, number, text, domain::PageId{page_id}, expected));
   } catch (const review::ReviewError& error) {
     if (error.kind() == review::ReviewErrorKind::invalid_state && !is_expected(current().second)) throw moved_on;
     throw;

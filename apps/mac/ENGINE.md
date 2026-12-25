@@ -43,7 +43,7 @@ All image and file paths in responses are absolute.
 | `project.release_models` | | `{}`. Asks Ollama to unload the two configured models, so their memory is free once work ends. Never fails because Ollama is off |
 | `notes.import` | `paths`, `handwritten` | `{files:[{path, note_id, already_imported, looks_handwritten, error}]}` |
 | `notes.pages` | `note_id` | `{note_id, version_id, name, pages:[Page]}` |
-| `notes.save_page` | `note_id, page_number, page_id, expected_text_sha256, text` | `{page: Page}`. Marks it checked. `changed` if the page moved on |
+| `notes.save_page` | `note_id, page_number, page_id, expected_text_sha256, text` | `{page: Page}`. Marks it checked, or `blank` if the text is empty. `changed` if the page moved on |
 | `notes.concepts` | `note_id` | `{found, stale, version_id?, concepts:[Concept]}`, the saved result of the last find |
 | `page.show` | `page_id` | `{page_id, note_id, note_name, page_number, image_path, text}`; also works for older revisions, for citations |
 | `articles.new` | | `{articles:[NewArticle]}`, pending and approved |

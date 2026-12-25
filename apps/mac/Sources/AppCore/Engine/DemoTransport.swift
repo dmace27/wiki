@@ -320,7 +320,7 @@ public final class DemoTransport: Transport, @unchecked Sendable {
       }
       page["text"] = params["text"]
       page["text_sha256"] = Self.hash(params["text"] as! String)
-      page["state"] = "checked"
+      page["state"] = (params["text"] as! String).allSatisfy(\.isWhitespace) ? "blank" : "checked"
       page["suggestion"] = nil
       pages[noteID]![index] = page
       return ["page": page]
