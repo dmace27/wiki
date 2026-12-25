@@ -59,10 +59,23 @@ final class PageImages: @unchecked Sendable {
         kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
         kCGImageSourceShouldCacheImmediately: true, kCGImageSourceThumbnailMaxPixelSize: maxPixel,
       ]
-      guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+      guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+        let image = ownPixels(thumbnail) else { return nil }
       if keeping { cache.setObject(Decoded(image), forKey: key(path, maxPixel), cost: image.bytesPerRow * image.height) }
       return image
     }
+  }
+
+  /// The same picture in a bitmap of its own. An ImageIO thumbnail can keep the
+  /// whole decoded page alive behind it, several times what the cache counts.
+  private func ownPixels(_ image: CGImage) -> CGImage? {
+    let space = image.colorSpace.flatMap { $0.model == .rgb && $0.supportsOutput ? $0 : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)!
+    guard let context = CGContext(
+      data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+      bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
+    context.interpolationQuality = .none
+    context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+    return context.makeImage()
   }
 
   private final class Work: @unchecked Sendable {
