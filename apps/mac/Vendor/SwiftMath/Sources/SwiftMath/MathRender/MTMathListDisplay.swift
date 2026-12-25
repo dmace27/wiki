@@ -455,7 +455,7 @@ class MTRadicalDisplay : MTDisplay {
         get { super.textColor }
     }
 
-    private var _radicalGlyph:MTDisplay?
+    fileprivate(set) var _radicalGlyph:MTDisplay?
     private var _radicalShift:CGFloat=0
     // Offset of the degree relative to the radical's origin. Cached so the degree can be
     // repositioned whenever the radical itself is moved (e.g. by inter-element spacing or
@@ -974,7 +974,7 @@ class MTBoxDisplay : MTDisplay {
         guard ruleThickness > 0 else { return }
 
         context.saveGState()
-        context.setStrokeColor((lineColor ?? textColor ?? MTColor.black).cgColor)
+        if let color = lineColor ?? textColor { context.setStrokeColor(color.cgColor) }
         context.setLineWidth(ruleThickness)
         switch lineStyle {
         case .solid: break
@@ -992,9 +992,9 @@ class MTBoxDisplay : MTDisplay {
             context.strokeEllipse(in: frame)
         }
 
-        // Single sides and strikes. The strikes cross the list itself, corner to corner, as in MathLive.
-        let content = CGRect(x: position.x + horizontalMargin, y: position.y + shiftUp - (inner?.descent ?? 0),
-                             width: inner?.width ?? 0, height: (inner?.ascent ?? 0) + (inner?.descent ?? 0))
+        // Single sides and strikes. The strikes go past the list: from corner to corner of a slanted x,
+        // the line would lie on the letter's own stroke and not be seen.
+        let content = frame
         var lines = [(CGPoint, CGPoint)]()
         if notation.contains(.top) { lines.append((CGPoint(x: bounds.minX, y: frame.maxY), CGPoint(x: bounds.maxX, y: frame.maxY))) }
         if notation.contains(.bottom) { lines.append((CGPoint(x: bounds.minX, y: frame.minY), CGPoint(x: bounds.maxX, y: frame.minY))) }
@@ -1100,7 +1100,8 @@ class MTStretchedGlyphDisplay : MTDisplay {
         guard glyphWidth > 0, width > 0 else { return }
 
         context.saveGState()
-        context.setFillColor((textColor ?? MTColor.black).cgColor)
+        // Without a color of its own it uses the context's, as every other display does
+        if let textColor { context.setFillColor(textColor.cgColor) }
         context.translateBy(x: position.x, y: position.y + glyphShiftUp)
         context.textPosition = CGPoint.zero
         let extra = width - glyphWidth
