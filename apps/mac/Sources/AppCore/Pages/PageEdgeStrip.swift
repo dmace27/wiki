@@ -42,7 +42,7 @@ struct PageEdgeStrip: View {
         if let pointed, marks.indices.contains(pointed) {
           let middle = (CGFloat(pointed) + 0.5) * slot - Self.previewSize.width / 2
           preview(marks[pointed])
-            .offset(x: min(max(middle, 0), max(space.size.width - Self.previewSize.width, 0)), y: -Self.previewSize.height - Theme.sm)
+            .offset(x: min(max(middle, 0), max(space.size.width - Self.previewSize.width, 0)), y: -Self.previewSize.height - Theme.lg)
             .allowsHitTesting(false)
         }
       }
