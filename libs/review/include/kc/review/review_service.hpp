@@ -120,14 +120,32 @@ struct ExportFolderPage {
   domain::PageId page_id;
   /// True when a suggestion was generated and its file is still there.
   bool has_suggestion{false};
+  /// Hash of the text that was exported; a page read again has another one.
+  std::string draft_text_sha256{};
+  /// The draft file a reviewer may edit, and the suggestion beside it.
+  std::filesystem::path text_path{};
+  std::filesystem::path suggestion_path{};
 };
 
 /// The folder the latest batch export of a source went to.
 struct ExportFolder {
   std::filesystem::path directory;
+  domain::SourceId source_id;
   domain::SourceVersionId source_version_id;
   std::vector<ExportFolderPage> pages;
 };
+
+/// Read one export folder without changing it. Returns nothing when its
+/// manifest is missing or unreadable, as after an interrupted export.
+[[nodiscard]] std::optional<ExportFolder> read_export_folder(
+    const std::filesystem::path& directory);
+
+/// Copy suggestions into `to` from another export folder, for pages whose
+/// identity and exported text are the same in both. Suggestions already in
+/// `to`, and files edited since they were generated, are left alone. Returns
+/// how many were copied.
+std::size_t copy_matching_suggestions(const std::filesystem::path& from,
+                                      const std::filesystem::path& to);
 
 /// Find the folder recorded by the latest `export_pending_pages` call for a
 /// source, without changing anything. Returns nothing when no export was

@@ -32,6 +32,9 @@ include(ProjectOptions)
 option(KC_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 option(KC_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 
+# The static libraries also become part of libkc_service, a shared library.
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
 # An interface library carries common compiler settings without producing a
 # library file of its own.
 add_library(kc_project_options INTERFACE)
@@ -41,6 +44,7 @@ if(KC_ENABLE_SANITIZERS)
   kc_enable_sanitizers(kc_project_options)
 endif()
 
+find_package(Threads REQUIRED)
 find_package(CLI11 CONFIG REQUIRED)
 # Require the manifest's curl package instead of falling back to a system SDK.
 # Its imported target also carries the correct static-library dependencies.
@@ -68,6 +72,12 @@ add_subdirectory(libs/vault)
 add_subdirectory(libs/search)
 add_subdirectory(libs/status)
 add_subdirectory(apps/kc)
+
+# The Mac app's engine. It uses POSIX processes, locks, and dynamic loading.
+if(UNIX)
+  add_subdirectory(libs/service)
+  add_subdirectory(apps/worker)
+endif()
 
 if(BUILD_TESTING)
   add_subdirectory(tests)

@@ -1411,14 +1411,14 @@ class MTTypesetter {
     // MARK: - Enclose
 
     func makeEnclose(_ enclose: MTEnclose) -> MTDisplay? {
-        // In the current style. \cancel adds no space around its argument; the others are 0.3em
+        // In the current style. \cancel adds a little space, so its line sticks out; the others are 0.3em
         // from their lines by default, like \boxed, and the lines are as thick as a fraction rule.
         // The font is already the size of the current style.
         guard let font, let mathTable = font.mathTable,
               let inner = MTTypesetter.createLineForMathList(enclose.innerList ?? MTMathList(), font: font, style: style, cramped: cramped) else { return nil }
         let fontSize = font.fontSize
         let xHeight = mathTable.accentBaseHeight
-        let defaultPadding = enclose.command.isCancel ? 0 : fontSize * 0.3
+        let defaultPadding = fontSize * (enclose.command.isCancel ? 0.15 : 0.3)
         let padding = enclose.padding?.length(fontSize: fontSize, xHeight: xHeight) ?? defaultPadding
         let lineWidth = enclose.lineWidth?.length(fontSize: fontSize, xHeight: xHeight) ?? mathTable.fractionRuleThickness
         let display = MTBoxDisplay(withInner: inner, padding: max(padding, 0), ruleThickness: max(lineWidth, 0), notation: enclose.notation, range: enclose.indexRange)
@@ -1863,6 +1863,20 @@ class MTTypesetter {
             }
         }
 
+        // Fira Math has a single \vec arrow, so small that it looks like the dot of \dot.
+        var accentFont = styleFont
+        if isArrowAccent && !accent.isStretchy && styleFont.mathTable!.getHorizontalVariantsForGlyph(accentGlyph).count == 1 {
+            let scale: CGFloat = 1.7
+            accentFont = styleFont.copy(withSize: styleFont.fontSize * scale)
+            var bounds = CGRect.zero
+            CTFontGetBoundingRectsForGlyphs(accentFont.ctFont, .horizontal, &accentGlyph, &bounds, 1)
+            // The arrow's advance can be zero and its outline lies left of the origin.
+            glyphWidth = bounds.minX + bounds.maxX
+            glyphMinY = bounds.minY
+            glyphAscent = bounds.maxY
+            glyphDescent = max(0, -bounds.minY)
+        }
+
         // Special accents (arrows and wide accents) need more vertical space and different positioning
         let delta: CGFloat
         let height: CGFloat
@@ -1994,7 +2008,7 @@ class MTTypesetter {
         }
 
         let accentPosition = CGPointMake(skew, height);
-        let accentGlyphDisplay = MTGlyphDisplay(withGlpyh: accentGlyph, range: accent.indexRange, font: styleFont)
+        let accentGlyphDisplay = MTGlyphDisplay(withGlpyh: accentGlyph, range: accent.indexRange, font: accentFont)
         accentGlyphDisplay.ascent = glyphAscent;
         accentGlyphDisplay.descent = glyphDescent;
         accentGlyphDisplay.width = glyphWidth;

@@ -4,7 +4,7 @@ import SwiftUI
 /// Launch options, for development and screenshots:
 ///   --demo [empty|normal|large]   invented project, nothing is saved
 ///   --project PATH                open this project
-///   --screen new|note:ID|article:ID, or settings|welcome|add for a snapshot
+///   --screen new|note:ID|article:ID, or settings|welcome|add|gallery[:lines|article|diff|...] for a snapshot
 ///   --appearance light|dark       --size WxH
 ///   --snapshot FILE.png           draw the window to a file and quit
 ///   --wait SECONDS                time to settle before the snapshot
@@ -15,6 +15,8 @@ struct LaunchOptions {
   var screen: Selection?
   /// A view that normally opens on its own, drawn alone in a snapshot.
   var panel: String?
+  /// The page of `RichTextGallery` that `--screen gallery:PAGE` shows.
+  var galleryPage = "lines"
   var appearance: NSAppearance?
   var size: CGSize?
   var snapshot: URL?
@@ -32,6 +34,9 @@ struct LaunchOptions {
       switch parts[0] {
       case "note" where parts.count == 2: self.screen = .note(parts[1])
       case "article" where parts.count == 2: self.screen = .article(parts[1])
+      case "gallery":
+        panel = parts[0]
+        if parts.count == 2 { galleryPage = parts[1] }
       case "settings", "welcome", "add": panel = parts[0]
       default: self.screen = .newArticles
       }
@@ -153,6 +158,7 @@ enum ProjectLocation {
     case "welcome":
       Welcome(app: app, failure: EngineError(code: "invalid_project", message: "")).foregroundStyle(Color.theme(Theme.text)).font(Theme.body)
     case "add": AddNotesSheet(pending: PendingImport([URL(fileURLWithPath: "/demo/Probability week 10.pdf")]), add: { _ in }, cancel: {})
+    case "gallery": RichTextGallery(page: LaunchOptions.current.galleryPage)
     default: MainWindow(app: app)
     }
   }

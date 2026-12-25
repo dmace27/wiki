@@ -42,6 +42,14 @@ struct SearchResult {
   double relevance{0.0};
 };
 
+/// Choices for callers that search while the user is typing.
+struct SearchOptions {
+  /// Let the last word match longer words, so "indep" finds "independence".
+  bool prefix_last_word{false};
+  /// Leave out the square brackets around matching words.
+  bool plain_excerpt{false};
+};
+
 /// Query the project-local SQLite FTS5 article index.
 ///
 /// VaultWriter owns indexing and updates it only after a successful atomic
@@ -56,7 +64,7 @@ class SearchIndex {
   /// `limit` must be between 1 and 100. Punctuation is treated as a separator,
   /// and FTS syntax characters are never interpreted as query operators.
   [[nodiscard]] std::vector<SearchResult> search(
-      std::string_view query, std::size_t limit = 20U) const;
+      std::string_view query, std::size_t limit = 20U, const SearchOptions& options = {}) const;
 
  private:
   std::filesystem::path project_root_;

@@ -194,7 +194,7 @@ SearchIndex::SearchIndex(std::filesystem::path project_root)
 }
 
 std::vector<SearchResult> SearchIndex::search(
-    const std::string_view query, const std::size_t limit) const {
+    const std::string_view query, const std::size_t limit, const SearchOptions& options) const {
   if (query.size() > 4096U) {
     throw SearchError(SearchErrorKind::invalid_query,
                       "search query must be at most 4096 bytes");
@@ -206,6 +206,8 @@ std::vector<SearchResult> SearchIndex::search(
   std::string expression;
   try {
     expression = literal_fts_query(query);
+    // Outside the quotes, so it is an operator and never user text.
+    if (options.prefix_last_word && !expression.empty()) expression += '*';
   } catch (const std::invalid_argument& error) {
     throw SearchError(SearchErrorKind::invalid_query, error.what());
   }
@@ -215,7 +217,7 @@ std::vector<SearchResult> SearchIndex::search(
     Statement statement(
         database.native_handle(),
         "SELECT a.article_id, a.title, a.vault_path, "
-        "snippet(article_fts, 3, '[', ']', ' ... ', 24), "
+        "snippet(article_fts, 3, ?4, ?5, ' ... ', 24), "
         "bm25(article_fts, 0.0, 10.0, 5.0, 1.0) AS relevance "
         "FROM article_fts JOIN articles a "
         "ON a.article_id = article_fts.article_id "
@@ -226,6 +228,8 @@ std::vector<SearchResult> SearchIndex::search(
     statement.bind_text(1, expression.empty() ? "\"kc_empty_query\"" : expression);
     statement.bind_integer(2, expression.empty() ? 0 : 1);
     statement.bind_integer(3, static_cast<std::int64_t>(limit));
+    statement.bind_text(4, options.plain_excerpt ? "" : "[");
+    statement.bind_text(5, options.plain_excerpt ? "" : "]");
 
     std::vector<SearchResult> results;
     while (statement.step() == SQLITE_ROW) {
