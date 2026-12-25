@@ -2,7 +2,7 @@ import AppKit
 import Testing
 @testable import AppCore
 
-@Suite struct ArticleTests {
+@Suite struct ArticleTextTests {
   private func shown(_ markdown: String, before: String? = nil, showsTitle: Bool = true) -> String {
     RichText.plainText(ArticleComposer.compose(markdown, comparedTo: before, showsTitle: showsTitle).text)
   }
