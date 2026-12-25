@@ -63,7 +63,7 @@ public struct Toast: Equatable, Identifiable {
 
   public func open(create: Bool = false) async {
     do {
-      status = try await engine.open(create: create)
+      status = Self.sorted(try await engine.open(create: create))
       openFailure = nil
       if selection == nil { selection = firstThingToDo }
     } catch {
@@ -95,9 +95,16 @@ public struct Toast: Equatable, Identifiable {
   /// work, never on a timer.
   public func refresh() async {
     do {
-      let fresh = try await engine.status()
+      let fresh = Self.sorted(try await engine.status())
       if fresh != status { status = fresh }
     } catch { show(error) }
+  }
+
+  /// Titles in Finder's order, so "Week 2" comes before "Week 10".
+  private static func sorted(_ status: ProjectStatus) -> ProjectStatus {
+    var status = status
+    status.articles.sort { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+    return status
   }
 
   /// Open where the user is needed: articles to read, then pages to check.

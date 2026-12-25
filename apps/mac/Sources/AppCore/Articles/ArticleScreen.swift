@@ -121,7 +121,7 @@ private struct HistoryView: View {
         }
         if let failure = history.failure { ArticleMessage(text: failure, color: Theme.failed) }
         if let preview = history.preview {
-          Text("What restoring this version changes").foregroundStyle(Color.theme(Theme.muted))
+          Text("Restoring replaces the whole file, including anything you added to it.").foregroundStyle(Color.theme(Theme.muted))
             .padding(.horizontal, Theme.xl).padding(.bottom, Theme.sm)
           ReadingText(app: app, markdown: preview.after, before: preview.before).id(preview.runId)
         } else if history.selected?.current == true {
