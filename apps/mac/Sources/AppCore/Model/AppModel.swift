@@ -23,6 +23,9 @@ public struct Toast: Equatable, Identifiable {
   public let jobs = JobCenter()
   public var selection: Selection?
   public var toast: Toast?
+  /// Articles waiting for a yes. Kept here so reading progress and a discard
+  /// that can still be undone outlive the screen.
+  @ObservationIgnored private(set) lazy var inbox = ArticleInbox(app: self)
   @ObservationIgnored let isDemo: Bool
   @ObservationIgnored private let makeTransport: () -> Transport
 

@@ -5,6 +5,7 @@ import SwiftUI
 ///   --demo [empty|normal|large]   invented project, nothing is saved
 ///   --project PATH                open this project
 ///   --screen new|note:ID|article:ID
+///   --state STEP,STEP             demo only: steps to take on that screen first
 ///   --appearance light|dark       --size WxH
 ///   --snapshot FILE.png           draw the window to a file and quit
 ///   --wait SECONDS                time to settle before the snapshot
@@ -13,6 +14,7 @@ struct LaunchOptions {
   var demo: DemoTransport.Size?
   var project: URL?
   var screen: Selection?
+  var state: [String] = []
   var appearance: NSAppearance?
   var size: CGSize?
   var snapshot: URL?
@@ -33,6 +35,7 @@ struct LaunchOptions {
       default: self.screen = .newArticles
       }
     }
+    state = value("--state")?.split(separator: ",").map(String.init) ?? []
     appearance = value("--appearance").flatMap { NSAppearance(named: $0 == "dark" ? .darkAqua : .aqua) }
     if let parts = value("--size")?.split(separator: "x").compactMap({ Double($0) }), parts.count == 2 {
       size = CGSize(width: parts[0], height: parts[1])

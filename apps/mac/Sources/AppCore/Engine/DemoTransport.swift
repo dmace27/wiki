@@ -74,6 +74,21 @@ public final class DemoTransport: Transport, @unchecked Sendable {
     propose("prp_bayes", "Bayes' rule", Self.bayes, before: nil)
     propose("prp_total", "Law of total probability", Self.total, before: nil)
     propose("prp_ind", "Independence", Self.independence + "\nIndependence of three events needs every pair, and all three together, to multiply.[^pg_nt_prob8_4]\n", before: Self.independence)
+    if large { proposeMany() }
+  }
+
+  /// Enough waiting articles to fill a list, with the awkward cases on top: a
+  /// file in the way, one that can't be added, and a very long title.
+  private func proposeMany() {
+    propose("prp_way", "Random variables", Self.expected, before: nil)
+    proposals[proposals.count - 1]["file_in_the_way"] = true
+    propose("prp_bad", "Variance", Self.expected, before: nil)
+    proposals[proposals.count - 1]["valid"] = false
+    proposals[proposals.count - 1]["token"] = nil
+    proposals[proposals.count - 1]["problems"] = ["One paragraph has no source page"]
+    let long = "The relationship between the moment generating function of a sum of independent random variables and the product of their individual moment generating functions"
+    propose("prp_long", long, Self.document(long, "## Explanation\n\nMoment generating functions multiply. [^pg_nt_prob8_5]", sources: [5]), before: nil)
+    for n in 1...34 { propose("prp_x\(n)", "New concept \(n)", Self.expected, before: nil) }
   }
 
   private func addNote(_ id: String, _ name: String, handwritten: Bool, count: Int, checked: Int, read: Bool = true) {
