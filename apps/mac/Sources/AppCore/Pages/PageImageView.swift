@@ -31,7 +31,7 @@ struct PageImageView: NSViewRepresentable {
 final class PageScrollView: NSScrollView {
   /// Room around a fitted page.
   private static let margin: CGFloat = 16
-  /// Enough for close reading, and still under half of the image cache.
+  /// Enough for close reading. Only the page on screen is ever this large.
   private static let zoomedPixelLimit = 3072
 
   let paper = Paper()
@@ -134,21 +134,30 @@ final class PageScrollView: NSScrollView {
     guard key != loadingKey else { return }
     loadingKey = key
     loading?.cancel()
-    if let image = PageImages.shared.cached(path, maxPixel: pixels) {
+    let fitted = PageImages.bucket(max(paper.frame.width, paper.frame.height) * (window?.backingScaleFactor ?? 2))
+    if shown?.path == path, let shown, shown.pixels >= pixels {
+      // Already sharp enough.
+    } else if let image = PageImages.shared.cached(path, maxPixel: pixels) {
       put(image)
       shown = (path, pixels)
+    } else if shown?.path != path, let image = PageImages.shared.cached(path, maxPixel: fitted) {
+      // A zoomed page appears at once and sharpens a moment later.
+      put(image)
+      shown = (path, fitted)
     } else if shown?.path != path {
       // Never leave another page's handwriting beside this page's text.
       put(nil)
       shown = nil
     }
-    let fitted = PageImages.bucket(max(paper.frame.width, paper.frame.height) * (window?.backingScaleFactor ?? 2))
+    let isSharp = shown?.path == path && (shown?.pixels ?? 0) >= pixels
     loading = Task { [weak self, neighbors] in
-      let image = await PageImages.shared.load(path, maxPixel: pixels)
-      guard !Task.isCancelled else { return }
-      if let self, let image {
-        put(image)
-        shown = (path, pixels)
+      if !isSharp {
+        let image = await PageImages.shared.load(path, maxPixel: pixels, keeping: pixels <= fitted)
+        guard !Task.isCancelled else { return }
+        if let self, let image {
+          put(image)
+          shown = (path, pixels)
+        }
       }
       // Neighbors are decoded at the fitted size, or a zoomed notebook would
       // push everything else out of the cache.
@@ -163,7 +172,10 @@ final class PageScrollView: NSScrollView {
       let new = CGFloat(image.width) / CGFloat(max(image.height, 1))
       if abs(new - aspect) > 0.005 { aspect = new; fitPaper() }
     }
-    paper.layer?.contents = image
+    // Core Animation keeps its own copy for as long as the image object lives.
+    // A new object over the same pixels lets that copy go with the page, where
+    // showing the cached one would double the cost of the whole cache.
+    paper.layer?.contents = image?.copy()
     CATransaction.commit()
   }
 

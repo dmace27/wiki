@@ -62,6 +62,9 @@ private func doubtful(_ text: PageText) -> [String] { text.lines.filter { $0.dou
     #expect((source as NSString).substring(from: at(9)) == "ig** and $y$")
     #expect(at((drawn as NSString).length) == source.count)
     #expect(sourceOffset(ofDrawn: 99, in: "", source: "") == 0)
+    // A formula drawn in three pieces, so that it can wrap.
+    let pieces = "a \u{FFFC}\u{FFFC}\u{FFFC} b", long = "a $x+y+z$ b"
+    #expect((2...6).map { sourceOffset(ofDrawn: $0, in: pieces, source: long) } == [2, 4, 6, 9, 10])
   }
 }
 

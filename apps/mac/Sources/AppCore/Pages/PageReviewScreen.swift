@@ -133,10 +133,10 @@ private struct PageNotice: View {
   var body: some View {
     if let offer = edit.offer {
       row(offer.reason == .pageChanged
-        ? "This page changed since you opened it. This is your text."
+        ? "This page changed. Your text is still here."
         : "A better transcription is ready.", color: Theme.check) {
-        Button(offer.reason == .pageChanged ? "Show the new text" : "Use it") { edit.takeOffer() }
-          .buttonStyle(.quiet).help("Undo brings your text back")
+        Button(offer.reason == .pageChanged ? "Show new text" : "Use it") { edit.takeOffer() }
+          .buttonStyle(.quiet).fixedSize().help("Undo brings your text back")
       }
     } else if page.state == .failed {
       row("This page couldn't be read. Type what's on it.", color: Theme.failed)
