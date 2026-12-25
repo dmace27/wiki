@@ -82,9 +82,7 @@ struct CitationPanel: View {
 
   private func lines(_ text: String) -> some View {
     VStack(alignment: .leading, spacing: Theme.xs) {
-      ForEach(Array(text.split(separator: "\n").enumerated()), id: \.offset) { _, line in
-        Text(AttributedString(RichText.line(String(line)))).textSelection(.enabled)
-      }
+      ForEach(Array(RichText.parts(of: text).enumerated()), id: \.offset) { _, part in RichLine(source: part.source) }
     }
     .fixedSize(horizontal: false, vertical: true)
   }

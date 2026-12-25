@@ -307,7 +307,7 @@ private func failed(_ code: String, _ message: String) -> [String: Any] { ["ok":
 
 @MainActor @Suite struct CitationTests {
   @Test func citationsAreOrderedOnceAndWithoutDefinitions() {
-    #expect(CitationReader.citations(in: "a[^p2] b[^p1][^p2]\n\n[^p1]: x\n[^p9]: y") == ["p2", "p1"])
+    #expect(RichText.citations(in: "a[^pg_2] b[^pg_1][^pg_2]\n\n[^pg_1]: x\n[^pg_9]: y") == ["pg_2", "pg_1"])
   }
 
   @Test func steppingSwapsThePageAndStopsAtTheEnds() async throws {

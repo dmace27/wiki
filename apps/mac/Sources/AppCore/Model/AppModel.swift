@@ -50,6 +50,10 @@ public struct Toast: Equatable, Identifiable {
       case .write(let titles, let version): engine.write(titles, from: job.noteID, version: version)
       }
     }
+    jobs.prepare = { [unowned self] job in
+      if case .read = job.kind { return }  // Reading uses macOS, not a model.
+      if !self.isDemo { await Ollama.ensureRunning(engine) }
+    }
     jobs.onItem = { [unowned self] _, _ in Task { await refresh() } }
     jobs.onFinish = { [unowned self] job, succeeded in await finished(job, succeeded: succeeded) }
     jobs.onIdle = { [unowned self] in becameIdle() }
@@ -70,6 +74,7 @@ public struct Toast: Equatable, Identifiable {
 
   /// Create a project in this folder, or bring an existing one up to date.
   public func switchProject(to url: URL) async {
+    await jobs.stopAll()
     engine = Engine(project: url, transport: makeTransport())
     selection = nil
     await open(create: true)
@@ -79,6 +84,7 @@ public struct Toast: Equatable, Identifiable {
   /// Open an existing project. A folder without one leads to the welcome
   /// screen, which asks before creating anything.
   public func openProject(_ url: URL) async {
+    await jobs.stopAll()
     engine = Engine(project: url, transport: makeTransport())
     selection = nil
     await open()
@@ -138,7 +144,7 @@ public struct Toast: Equatable, Identifiable {
       start(.suggest, for: note.noteId)
       return
     }
-    guard !isDemo, !NSApp.isActive else { return }
+    guard !isDemo, NSApp?.isActive == false else { return }
     switch job.kind {
     case .read, .suggest:
       if note.needsYou > 0 { Notifier.tell("\(note.name) is ready to check", "\(note.needsYou) pages") }

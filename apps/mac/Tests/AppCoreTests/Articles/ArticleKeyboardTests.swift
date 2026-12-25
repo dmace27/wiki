@@ -67,8 +67,7 @@ import Testing
       if let text = view as? NSTextView, !text.isEditable { return text }
       return view.subviews.lazy.compactMap(text).first
     }
-    // Until ArticleText draws with a text view there is nothing to click.
-    guard let article = window.contentView.flatMap(text) else { return }
+    let article = try #require(window.contentView.flatMap(text))
     #expect(window.makeFirstResponder(article))
     try await press(125, in: window)
     #expect(app.inbox.selectedID == "prp_total")

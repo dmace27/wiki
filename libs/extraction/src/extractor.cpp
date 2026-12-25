@@ -818,6 +818,11 @@ ExtractionResult Extractor::extract(
       const auto& image_directory = output_directory;
 
       for (const auto& rendered : rendered_pages) {
+        if (progress_) {
+          progress_({.done = pages.size(),
+                     .total = rendered_pages.size(),
+                     .page_number = rendered.page_number});
+        }
         const auto existing_id =
             existing_ids.find(rendered.page_number);
         domain::ExtractedPage page{
@@ -870,6 +875,7 @@ ExtractionResult Extractor::extract(
         }
         pages.push_back(std::move(page));
       }
+      if (progress_) progress_({.done = pages.size(), .total = pages.size()});
       source_import::verify_retained_file(staging.path(), adapter_source, source.sha256);
     }
 
@@ -961,17 +967,23 @@ ExtractionResult Extractor::retry_failed_pages(const domain::SourceId& source_id
   try {
     std::string ocr_error;
     std::vector<std::size_t> changed;
+    std::size_t checked = 0;
     for (std::size_t index = 0; index < pages.size(); ++index) {
       auto& page = pages[index];
       // A text page has no image to read again; it stays failed.
       if (page.text_status != domain::TextStatus::failed || !page.image_path) continue;
       const auto image = project_root_ / *page.image_path;
+      if (progress_) {
+        progress_({.done = checked, .total = failed_before, .page_number = page.page_number});
+      }
+      ++checked;
       if (const auto failure = read_page_with_ocr(page, image, ocr_provider)) {
         if (ocr_error.empty()) ocr_error = *failure;
         continue;
       }
       changed.push_back(index);
     }
+    if (progress_) progress_({.done = failed_before, .total = failed_before});
 
     const auto failed_after = count_failed(pages);
     database.execute("BEGIN IMMEDIATE;");

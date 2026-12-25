@@ -189,7 +189,11 @@ struct ReadingText: View {
   var before: String?
   var citations: CitationReader?
   var body: some View {
-    ArticleText(markdown: markdown, onCitation: { citations?.open($0) }, onLink: app.openLink)
+    ArticleText(
+      markdown: markdown, comparedTo: before, selectedCitation: citations?.selectedID,
+      showsTitle: false, leading: Theme.xl,  // Both match ArticleHeader, which has the title.
+      linkExists: { app.article(titled: $0) != nil }, onCitation: { citations?.open($0) }, onLink: app.openLink
+    )
       .frame(maxWidth: .infinity, maxHeight: .infinity)
   }
 }

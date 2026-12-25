@@ -24,7 +24,7 @@ import Observation
     if engine !== self.engine { pages = [:] }
     self.markdown = markdown
     self.engine = engine
-    order = Self.citations(in: markdown)
+    order = RichText.citations(in: markdown)
     failures = [:]
     selectedID = nil
     preparing?.cancel()
@@ -64,11 +64,5 @@ import Observation
     } catch {
       if engine === self.engine { failures[id] = error.localizedDescription }
     }
-  }
-
-  /// Page IDs cited in the text. `[^id]:` lines at the end only define them.
-  static func citations(in markdown: String) -> [String] {
-    var seen = Set<String>()
-    return markdown.matches(of: #/\[\^([^\]\s]+)\](?!:)/#).map { String($0.output.1) }.filter { seen.insert($0).inserted }
   }
 }

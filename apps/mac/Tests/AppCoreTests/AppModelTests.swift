@@ -50,7 +50,7 @@ import Testing
   }
 
   @Test func stoppingIsNotAFailureAndDoesNotContinue() async throws {
-    let app = await app(step: 0.1)
+    let app = await app(step: 5)  // Far longer than a busy main thread can delay the stop.
     app.start(.read(retryFailed: false), for: "nt_new")
     try await Task.sleep(for: .milliseconds(120))
     app.jobs.stop("nt_new")
