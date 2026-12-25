@@ -82,6 +82,10 @@ import Observation
   func failure(of article: NewArticle) -> String? { failures[article.proposalId] }
   func wasReplaced(_ article: NewArticle) -> Bool { changed.contains(article.proposalId) }
 
+  /// What the sidebar counts. The project's status still has an article that
+  /// was just added or discarded; to the user it is already gone.
+  var waitingCount: Int { app?.status?.newArticles.count { !isHidden($0.proposalId) } ?? 0 }
+
   private func isHidden(_ id: String) -> Bool {
     adding.contains(id) || settled.contains(id) || discarded.contains { $0.proposalId == id }
   }

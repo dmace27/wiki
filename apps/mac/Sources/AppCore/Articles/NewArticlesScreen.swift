@@ -58,8 +58,6 @@ struct NewArticlesScreen: View {
 
   private var list: some View {
     VStack(alignment: .leading, spacing: 0) {
-      Text("\(inbox.waiting.count) new articles").font(Theme.heading).monospacedDigit()
-        .padding(.horizontal, Theme.lg + Theme.xs).padding(.top, Theme.topInset + 6).padding(.bottom, Theme.md)
       ScrollViewReader { scroll in
         ScrollView {
           LazyVStack(spacing: 2) {
@@ -75,6 +73,8 @@ struct NewArticlesScreen: View {
         .onChange(of: inbox.selectedID) { _, id in if let id { scroll.scrollTo(id) } }
         .onAppear { if let id = inbox.selectedID { scroll.scrollTo(id) } }
       }
+      // The first row sits level with the article's title.
+      .padding(.top, Theme.topInset - 2)
       let read = inbox.readArticles.count
       if read > 1 {
         Edge(.horizontal)
