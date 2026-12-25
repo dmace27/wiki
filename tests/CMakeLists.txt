@@ -183,6 +183,17 @@ if(UNIX)
   )
 endif()
 
+# The Mac app's engine, called as the app calls it.
+if(UNIX)
+  target_sources(kc_tests PRIVATE integration/service_tests.cpp)
+  # The C functions are compiled in, so sanitizers cover them too.
+  target_sources(kc_tests PRIVATE ${PROJECT_SOURCE_DIR}/libs/service/src/c_api.cpp)
+  target_link_libraries(kc_tests PRIVATE kc::service)
+
+  add_executable(kc_service_call_helper helpers/service_call.cpp)
+  target_link_libraries(kc_service_call_helper PRIVATE kc_service kc_project_options)
+endif()
+
 # Check the repository's guard against committing personal notes and exports.
 find_package(Git REQUIRED)
 add_test(
@@ -204,4 +215,13 @@ if(Python3_Interpreter_FOUND)
       ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/cli/bulk_concepts_smoke.py
         --kc $<TARGET_FILE:kc>
   )
+  if(UNIX)
+    add_test(
+      NAME kc_worker_jobs
+      COMMAND
+        ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/worker/worker_smoke.py
+          --worker $<TARGET_FILE:kc-worker>
+          --service $<TARGET_FILE:kc_service_call_helper>
+    )
+  endif()
 endif()

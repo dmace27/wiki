@@ -197,7 +197,10 @@ struct IssueText {
   std::string_view fix;
 };
 
-constexpr std::string_view restore_fix = "Bring back an earlier version.";
+// Bringing a version back replaces the whole file, so say so wherever the
+// user may have notes of their own in it. (The old file stays in the backups.)
+constexpr std::string_view restore_fix =
+    "Copy your own notes out of the file, then bring back an earlier version. It replaces the whole file.";
 constexpr std::string_view reindex_fix = "Update the search index.";
 
 constexpr std::array issue_texts{
@@ -215,15 +218,15 @@ constexpr std::array issue_texts{
               restore_fix},
     IssueText{"managed_section_changed",
               "You edited the part that the app writes, so the app can't update this article.",
-              "Move your notes below that part, or bring back an earlier version."},
+              restore_fix},
     IssueText{"managed_markers_changed",
               "The hidden comments around the part that the app writes are gone or changed.", restore_fix},
     IssueText{"search_missing", "Search can't find this article.", reindex_fix},
     IssueText{"search_stale", "Search doesn't know your latest edits yet.", reindex_fix},
     IssueText{"source_copy_missing", "The notes this article links to are missing from the vault.",
-              "Bring back the article's current version to copy them again."},
+              restore_fix},
     IssueText{"source_copy_changed", "The copy of your notes that this article links to was changed.",
-              "Delete that copy, then bring back the article's current version."},
+              "Delete that copy. Then copy your own notes out of the article and bring back its latest version."},
 };
 
 Json issue_json(const vault::VaultIssue& issue) {

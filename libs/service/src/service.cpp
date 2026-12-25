@@ -80,6 +80,7 @@ ParsedRequest parse_request(const std::string_view text) {
   ParsedRequest request{.method = field("method"),
                         .folder = domain::path_from_utf8(field("project")),
                         .params = document.value("params", Json::object())};
+  if (request.params.is_null()) request.params = Json::object();
   if (!request.folder.is_absolute()) throw bad_request("project must be an absolute path");
   if (!request.params.is_object()) throw bad_request("params must be an object");
   return request;
