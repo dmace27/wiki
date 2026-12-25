@@ -27,15 +27,16 @@ final class PageImages: @unchecked Sendable {
   }
 
   /// The image, its longer side at most `maxPixel`. Cancelling the task drops
-  /// work that hasn't started. Nil if the file can't be read.
-  func load(_ path: String, maxPixel: Int) async -> CGImage? {
+  /// work that hasn't started. Nil if the file can't be read. Pass false for
+  /// `keeping` when one large image shouldn't push the others out.
+  func load(_ path: String, maxPixel: Int, keeping: Bool = true) async -> CGImage? {
     if let image = cached(path, maxPixel: maxPixel) { return image }
     let work = Work()
     return await withTaskCancellationHandler {
       await withCheckedContinuation { continuation in
         let operation = BlockOperation { [self] in
           guard !work.isCancelled else { return continuation.resume(returning: nil) }
-          continuation.resume(returning: decode(path, maxPixel))
+          continuation.resume(returning: decode(path, maxPixel, keeping))
         }
         // A cancelled operation would never resume its caller, so the work is
         // told to do nothing instead.
@@ -49,7 +50,7 @@ final class PageImages: @unchecked Sendable {
     for path in paths where !Task.isCancelled { _ = await load(path, maxPixel: maxPixel) }
   }
 
-  private func decode(_ path: String, _ maxPixel: Int) -> CGImage? {
+  private func decode(_ path: String, _ maxPixel: Int, _ keeping: Bool) -> CGImage? {
     if let image = cached(path, maxPixel: maxPixel) { return image }
     return autoreleasepool {
       let noCache = [kCGImageSourceShouldCache: false] as CFDictionary
@@ -59,7 +60,7 @@ final class PageImages: @unchecked Sendable {
         kCGImageSourceShouldCacheImmediately: true, kCGImageSourceThumbnailMaxPixelSize: maxPixel,
       ]
       guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
-      cache.setObject(Decoded(image), forKey: key(path, maxPixel), cost: image.bytesPerRow * image.height)
+      if keeping { cache.setObject(Decoded(image), forKey: key(path, maxPixel), cost: image.bytesPerRow * image.height) }
       return image
     }
   }
