@@ -41,7 +41,7 @@ struct Sidebar: View {
 
   /// Every row, top to bottom, as the arrow keys visit them.
   private var order: [Selection] {
-    (query.isEmpty && app.status?.newArticles.isEmpty == false ? [.newArticles] : [])
+    (query.isEmpty && app.inbox.waitingCount > 0 ? [.newArticles] : [])
       + filtered(app.status?.notes ?? [], by: \.name).map { .note($0.noteId) }
       + filtered(app.status?.articles ?? [], by: \.title).map { .article($0.articleId) }
   }
@@ -72,7 +72,8 @@ struct Sidebar: View {
   }
 
   @ViewBuilder private var rows: some View {
-    if query.isEmpty, let waiting = app.status?.newArticles.count, waiting > 0 {
+    let waiting = app.inbox.waitingCount
+    if query.isEmpty, waiting > 0 {
       SidebarRow(title: "New articles", selected: app.selection == .newArticles, strong: true) {
         CountMark(count: waiting, color: Theme.ready, meaning: "waiting")
       } action: { app.selection = .newArticles }

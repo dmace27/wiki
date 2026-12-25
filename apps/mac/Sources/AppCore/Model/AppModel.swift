@@ -24,6 +24,9 @@ public struct Toast: Equatable, Identifiable {
   public let jobs = JobCenter()
   public var selection: Selection?
   public var toast: Toast?
+  /// Articles waiting for a yes. Kept here so reading progress and a discard
+  /// that can still be undone outlive the screen.
+  @ObservationIgnored private(set) lazy var inbox = ArticleInbox(app: self)
   /// Files from the Dock or Finder, waiting for the window to ask about them.
   var filesToAdd: [URL] = []
   /// Counters the menu bar bumps to reach views that own the behavior.

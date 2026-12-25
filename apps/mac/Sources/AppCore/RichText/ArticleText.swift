@@ -151,7 +151,9 @@ final class ArticleTextView: NSTextView {
     needsDisplay = true
   }
   private var left: CGFloat = 0
-  override var textContainerOrigin: NSPoint { NSPoint(x: left, y: Theme.xxl) }
+  /// With a `leading` edge the text sits under a screen's own header, which has
+  /// its own space. The room saved above goes below the text.
+  override var textContainerOrigin: NSPoint { NSPoint(x: left, y: leading == nil ? Theme.xxl : Theme.md) }
   override func setFrameSize(_ size: NSSize) {
     super.setFrameSize(size)
     fitColumn()

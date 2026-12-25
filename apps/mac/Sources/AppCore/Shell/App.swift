@@ -4,6 +4,7 @@ import SwiftUI
 /// Launch options, for development and screenshots:
 ///   --demo [empty|normal|large]   invented project, nothing is saved
 ///   --project PATH                open this project
+///   --state STEP,STEP             demo only: steps to take on that screen first
 ///   --screen new|note:ID|article:ID, or settings|welcome|add|gallery[:lines|article|diff|...] for a snapshot
 ///   --appearance light|dark       --size WxH
 ///   --snapshot FILE.png           draw the window to a file and quit
@@ -13,6 +14,7 @@ struct LaunchOptions {
   var demo: DemoTransport.Size?
   var project: URL?
   var screen: Selection?
+  var state: [String] = []
   /// A view that normally opens on its own, drawn alone in a snapshot.
   var panel: String?
   /// The page of `RichTextGallery` that `--screen gallery:PAGE` shows.
@@ -41,6 +43,7 @@ struct LaunchOptions {
       default: self.screen = .newArticles
       }
     }
+    state = value("--state")?.split(separator: ",").map(String.init) ?? []
     appearance = value("--appearance").flatMap { NSAppearance(named: $0 == "dark" ? .darkAqua : .aqua) }
     if let parts = value("--size")?.split(separator: "x").compactMap({ Double($0) }), parts.count == 2 {
       size = CGSize(width: parts[0], height: parts[1])
