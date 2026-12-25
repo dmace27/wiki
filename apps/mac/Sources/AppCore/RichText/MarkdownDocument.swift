@@ -102,7 +102,7 @@ struct MarkdownDocument {
           rest = rest[end.upperBound...]
           closing = nil
         } else {
-          let html = rest.range(of: "<!--"), obsidian = rest.range(of: "%%")
+          let html = Self.unescaped("<!--", in: rest), obsidian = Self.unescaped("%%", in: rest)
           guard let start = [html, obsidian].compactMap({ $0 }).min(by: { $0.lowerBound < $1.lowerBound }) else {
             visible += rest
             break
@@ -115,6 +115,16 @@ struct MarkdownDocument {
       output.append(visible)
     }
     return output
+  }
+
+  /// The first `mark` without a backslash before it, which the writer puts there to show it as text.
+  private static func unescaped(_ mark: String, in text: Substring) -> Range<Substring.Index>? {
+    var start = text.startIndex
+    while let found = text.range(of: mark, range: start..<text.endIndex) {
+      if text[..<found.lowerBound].reversed().prefix(while: { $0 == "\\" }).count % 2 == 0 { return found }
+      start = found.upperBound
+    }
+    return nil
   }
 
   /// Removes `[^id]: ...` lines, with their indented continuations.

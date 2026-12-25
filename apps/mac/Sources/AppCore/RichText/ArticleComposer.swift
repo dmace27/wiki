@@ -153,7 +153,7 @@ struct ArticleComposer {
   private func range(from start: Int) -> NSRange { NSRange(location: start, length: text.length - start) }
 
   private func finish(from start: Int, _ paragraph: NSParagraphStyle, _ decoration: BlockDecoration) {
-    text.append(NSAttributedString(string: "\n", attributes: [.font: Theme.figtree(Self.size, weight: 400)]))
+    text.append(NSAttributedString(string: "\n", attributes: [.font: Fonts.figtree(Self.size, weight: 400)]))
     text.addAttributes([.paragraphStyle: paragraph.copy(), .block: decoration], range: range(from: start))
   }
 

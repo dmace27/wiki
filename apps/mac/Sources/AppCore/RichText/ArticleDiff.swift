@@ -31,20 +31,19 @@ struct ArticleDiff {
 
   /// Matches rewritten blocks with what they replace; the rest was added or removed whole.
   private mutating func close(_ removed: inout [Block], _ added: inout [Block]) {
-    var next = 0
-    for block in added {
-      let match = (next..<removed.count).first { Self.isRewrite(removed[$0], block) }
-      if let match {
-        parts += removed[next..<match].map { Part(block: $0, change: .removed, runs: []) }
-        parts.append(Part(block: block, change: .same, runs: Self.words(removed[match], block)))
-        next = match + 1
-      } else {
-        parts.append(Part(block: block, change: .added, runs: []))
-      }
+    var nextOld = 0, nextNew = 0
+    // Between two matches the old text goes first, then what came instead.
+    func whole(_ old: ArraySlice<Block>, _ new: ArraySlice<Block>) -> [Part] {
+      old.map { Part(block: $0, change: .removed, runs: []) } + new.map { Part(block: $0, change: .added, runs: []) }
     }
-    // What had no counterpart goes first: the old text, then what came instead.
-    let leftover = removed[next...].map { Part(block: $0, change: .removed, runs: []) }
-    if next == 0 { parts.insert(contentsOf: leftover, at: parts.count - added.count) } else { parts += leftover }
+    for index in added.indices {
+      guard let match = (nextOld..<removed.count).first(where: { Self.isRewrite(removed[$0], added[index]) }) else { continue }
+      parts += whole(removed[nextOld..<match], added[nextNew..<index])
+      parts.append(Part(block: added[index], change: .same, runs: Self.words(removed[match], added[index])))
+      nextOld = match + 1
+      nextNew = index + 1
+    }
+    parts += whole(removed[nextOld...], added[nextNew...])
     removed = []
     added = []
   }

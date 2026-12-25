@@ -93,7 +93,7 @@ enum MathRenderer {
 
   /// The math size whose lowercase letters are as tall as Figtree's.
   static func mathSize(for size: CGFloat) -> CGFloat {
-    size * (Theme.figtree(100, weight: 400).xHeight / 100) / MathEmbedding.xHeight(of: font)
+    size * (Fonts.figtree(100, weight: 400).xHeight / 100) / MathEmbedding.xHeight(of: font)
   }
 
   private static func layOut(_ latex: String, size: CGFloat, display: Bool) -> MathDrawing? {
