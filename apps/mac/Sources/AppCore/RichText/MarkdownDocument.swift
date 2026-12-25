@@ -231,7 +231,15 @@ private struct BlockParser {
 
   mutating func parse() -> [Block] {
     var afterBlank = true
+    var last = -1
     while index < lines.count {
+      // Every turn must read a line. If one ever doesn't, show the line as text instead of hanging.
+      if index == last {
+        paragraph.append(lines[index])
+        index += 1
+        continue
+      }
+      last = index
       let line = lines[index].replacingOccurrences(of: "\t", with: "    ")
       let trimmed = line.trimmingCharacters(in: .whitespaces)
       let indent = line.prefix { $0 == " " }.count
@@ -384,7 +392,8 @@ private struct BlockParser {
   private mutating func readQuote() {
     var inner: [String] = []
     while index < lines.count {
-      let line = lines[index].drop { $0 == " " }
+      // Trimmed the same way as in `parse`, or a quote after a tab would never be read.
+      let line = lines[index].trimmingCharacters(in: .whitespaces)
       guard line.hasPrefix(">") else { break }
       let rest = line.dropFirst()
       inner.append(String(rest.hasPrefix(" ") ? rest.dropFirst() : rest))
