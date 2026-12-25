@@ -3,9 +3,13 @@
 #include "kc/domain/types.hpp"
 #include "kc/extraction/adapters.hpp"
 
+#include <cstddef>
+#include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace kc::extraction {
@@ -56,6 +60,14 @@ struct ExtractionOcrOverride {
   std::vector<std::uint32_t> page_numbers;
 };
 
+/// Where a run is. Reported just before each page is read, and once more with
+/// `page_number` 0 when every page is done.
+struct ExtractionProgress {
+  std::size_t done{0};
+  std::size_t total{0};
+  std::uint32_t page_number{0};
+};
+
 /// Converts the latest immutable version of a source into page-level state.
 ///
 /// The default constructor selects Poppler and the configured local OCR
@@ -70,6 +82,12 @@ class Extractor {
             std::unique_ptr<PdfAdapter> pdf_adapter,
             std::unique_ptr<OcrProvider> ocr_provider,
             std::unique_ptr<OcrProvider> handwriting_provider = nullptr);
+
+  /// Report progress of later PDF runs, for callers that show it. It has no
+  /// effect on results. Rendering comes first, before the page count is known.
+  void on_progress(std::function<void(const ExtractionProgress&)> observer) {
+    progress_ = std::move(observer);
+  }
 
   /// Extract the newest version for `source_id`.
   ///
@@ -100,6 +118,7 @@ class Extractor {
   std::unique_ptr<PdfAdapter> pdf_adapter_;
   std::unique_ptr<OcrProvider> ocr_provider_;
   std::unique_ptr<OcrProvider> handwriting_provider_;
+  std::function<void(const ExtractionProgress&)> progress_;
 };
 
 }  // namespace kc::extraction

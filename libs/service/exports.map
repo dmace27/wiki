@@ -1,0 +1,1 @@
+{ global: kc_service_call; kc_service_free; local: *; };
