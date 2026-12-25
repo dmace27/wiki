@@ -8,6 +8,9 @@
 /vault/
 kc.json
 sources/
+# On a case-insensitive disk the rule above also hides the Mac app's code.
+!/apps/mac/Sources/
+!/apps/mac/Vendor/SwiftMath/Sources/
 .knowledge-compiler/
 
 # Personal material must never reach this public repository.

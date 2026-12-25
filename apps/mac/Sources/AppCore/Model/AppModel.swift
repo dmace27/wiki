@@ -1,0 +1,131 @@
+import AppKit
+import Observation
+import SwiftUI
+
+/// What the main area shows.
+public enum Selection: Hashable, Sendable {
+  case note(String), newArticles, article(String)
+}
+
+public struct Toast: Equatable, Identifiable {
+  public let id = UUID()
+  public var message: String
+  public var isError = false
+  public static func == (a: Toast, b: Toast) -> Bool { a.id == b.id }
+}
+
+/// State shared by every screen. Screens own what only they need.
+@MainActor @Observable public final class AppModel {
+  public private(set) var engine: Engine
+  public private(set) var status: ProjectStatus?
+  /// Set when the project can't be opened; the window shows it instead of content.
+  public private(set) var openFailure: String?
+  public let jobs = JobCenter()
+  public var selection: Selection?
+  public var toast: Toast?
+  @ObservationIgnored let isDemo: Bool
+  @ObservationIgnored private let makeTransport: () -> Transport
+
+  public init(project: URL, isDemo: Bool = false, transport: @escaping () -> Transport) {
+    self.isDemo = isDemo
+    makeTransport = transport
+    engine = Engine(project: project, transport: transport())
+    jobs.start = { [unowned self] job in
+      switch job.kind {
+      case .read(let retry): engine.read(job.noteID, retryFailed: retry)
+      case .suggest: engine.suggest(job.noteID)
+      case .findConcepts: engine.findConcepts(job.noteID)
+      case .write(let titles, let version): engine.write(titles, from: job.noteID, version: version)
+      }
+    }
+    jobs.onItem = { [unowned self] _, _ in Task { await refresh() } }
+    jobs.onFinish = { [unowned self] job, succeeded in await finished(job, succeeded: succeeded) }
+  }
+
+  // MARK: Project
+
+  public func open(create: Bool = false) async {
+    do {
+      status = try await engine.open(create: create)
+      openFailure = nil
+      if selection == nil { selection = firstThingToDo }
+    } catch {
+      status = nil
+      openFailure = error.localizedDescription
+    }
+  }
+
+  public func switchProject(to url: URL) async {
+    engine = Engine(project: url, transport: makeTransport())
+    selection = nil
+    await open(create: true)
+  }
+
+  /// Read the project again. Called when the app comes to the front and after
+  /// work, never on a timer.
+  public func refresh() async {
+    do {
+      let fresh = try await engine.status()
+      if fresh != status { status = fresh }
+    } catch { show(error) }
+  }
+
+  /// Open where the user is needed: articles to read, then pages to check.
+  var firstThingToDo: Selection? {
+    guard let status else { return nil }
+    if !status.newArticles.isEmpty { return .newArticles }
+    let note = status.notes.first { $0.needsYou > 0 } ?? status.notes.first
+    return note.map { .note($0.noteId) } ?? status.articles.first.map { .article($0.articleId) }
+  }
+
+  public func note(_ id: String) -> Note? { status?.notes.first { $0.noteId == id } }
+
+  // MARK: Work
+
+  /// Import files and start reading them right away.
+  public func importFiles(_ files: [URL], handwritten: Bool) async {
+    do {
+      let results = try await engine.importFiles(files, handwritten: handwritten)
+      await refresh()
+      let imported = results.files.compactMap(\.noteId)
+      if let first = imported.first { selection = .note(first) }
+      for id in imported where note(id)?.wasRead == false { start(.read(retryFailed: false), for: id) }
+      if let failed = results.files.first(where: { $0.error != nil }) {
+        let name = URL(fileURLWithPath: failed.path).lastPathComponent
+        show(EngineError(code: "invalid_input", message: "Couldn't add \(name). \(failed.error ?? "")"))
+      }
+    } catch { show(error) }
+  }
+
+  public func start(_ kind: Job.Kind, for noteID: String) {
+    jobs.add(Job(kind: kind, noteID: noteID, noteName: note(noteID)?.name ?? ""))
+  }
+
+  private func finished(_ job: Job, succeeded: Bool) async {
+    await refresh()
+    guard succeeded, let note = note(job.noteID) else { return }
+    // Reading handwriting leaves rough text. Go straight on to the better
+    // transcription, so the user returns to pages that are ready to check.
+    if case .read = job.kind, note.handwritten, note.withoutSuggestion > 0 {
+      start(.suggest, for: note.noteId)
+    }
+  }
+
+  // MARK: Messages
+
+  public func show(_ error: Error) {
+    if error is CancellationError { return }
+    toast = Toast(message: error.localizedDescription, isError: true)
+  }
+  public func say(_ message: String) { toast = Toast(message: message) }
+
+  public func openInObsidian(_ path: String) {
+    var link = URLComponents(string: "obsidian://open")!
+    link.queryItems = [URLQueryItem(name: "path", value: path)]
+    if let url = link.url, NSWorkspace.shared.urlForApplication(toOpen: url) != nil {
+      NSWorkspace.shared.open(url)
+    } else {
+      NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+    }
+  }
+}
