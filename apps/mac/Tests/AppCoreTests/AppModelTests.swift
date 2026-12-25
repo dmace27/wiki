@@ -1,0 +1,75 @@
+import Foundation
+import Testing
+@testable import AppCore
+
+@MainActor @Suite struct AppModelTests {
+  private func app(_ size: DemoTransport.Size = .normal, step: Double = 0) async -> AppModel {
+    let model = AppModel(project: URL(fileURLWithPath: "/demo"), isDemo: true) { DemoTransport(size, step: step) }
+    await model.open()
+    return model
+  }
+  private func settle(_ app: AppModel, _ done: () -> Bool) async throws {
+    for _ in 0..<400 where !done() { try await Task.sleep(for: .milliseconds(10)) }
+    try #require(done(), "timed out; running: \(String(describing: app.jobs.running))")
+  }
+
+  @Test func opensWhereTheUserIsNeeded() async {
+    #expect(await app().selection == .newArticles)
+    #expect(await app(.empty).selection == nil)
+  }
+
+  @Test func readingHandwritingContinuesToTranscribing() async throws {
+    let app = await app()
+    app.start(.read(retryFailed: false), for: "nt_new")
+    try await settle(app) { app.jobs.running == nil && app.note("nt_new")?.wasRead == true }
+    let note = try #require(app.note("nt_new"))
+    #expect(note.needsYou == 6)
+    #expect(note.withoutSuggestion == 0)
+  }
+
+  @Test func importingStartsReading() async throws {
+    let app = await app(.empty)
+    await app.importFiles([URL(fileURLWithPath: "/x/Week 10.pdf")], handwritten: false)
+    let note = try #require(app.status?.notes.first)
+    #expect(app.selection == .note(note.noteId))
+    try await settle(app) { app.note(note.noteId)?.wasRead == true && app.jobs.running == nil }
+    #expect(app.note(note.noteId)?.needsYou == 0)
+  }
+
+  @Test func theSameWorkIsNeverQueuedTwiceAndJobsRunOneAtATime() async throws {
+    let app = await app(step: 0.05)
+    app.start(.findConcepts, for: "nt_stats")
+    app.start(.findConcepts, for: "nt_stats")
+    app.start(.read(retryFailed: false), for: "nt_new")
+    #expect(app.jobs.running?.noteID == "nt_stats")
+    #expect(app.jobs.waiting.map(\.noteID) == ["nt_new"])
+    app.jobs.stop("nt_new")
+    #expect(app.jobs.waiting.isEmpty)
+    try await settle(app) { app.jobs.running == nil }
+    #expect(app.note("nt_stats")?.conceptsFound == true)
+  }
+
+  @Test func stoppingIsNotAFailureAndDoesNotContinue() async throws {
+    let app = await app(step: 0.1)
+    app.start(.read(retryFailed: false), for: "nt_new")
+    try await Task.sleep(for: .milliseconds(120))
+    app.jobs.stop("nt_new")
+    try await settle(app) { app.jobs.running == nil }
+    #expect(app.jobs.failures.isEmpty)
+    #expect(app.note("nt_new")?.wasRead == false)
+  }
+
+  @Test func aFailureIsKeptForItsNote() async throws {
+    let app = await app()
+    app.jobs.start = { _ in .init { $0.finish(throwing: EngineError(code: "model_unavailable", message: "Ollama isn't running.")) } }
+    app.start(.findConcepts, for: "nt_stats")
+    try await settle(app) { app.jobs.running == nil }
+    #expect(app.jobs.failures["nt_stats"] == "Ollama isn't running.")
+  }
+
+  @Test func pageRangesReadNaturally() {
+    #expect(PageRange.text([3, 1, 2, 7]) == "1–3, 7")
+    #expect(PageRange.text([4, 4]) == "4")
+    #expect(PageRange.text([]) == "")
+  }
+}
