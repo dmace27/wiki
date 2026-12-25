@@ -4,7 +4,7 @@ import SwiftUI
 /// Launch options, for development and screenshots:
 ///   --demo [empty|normal|large]   invented project, nothing is saved
 ///   --project PATH                open this project
-///   --screen new|note:ID|article:ID
+///   --screen new|note:ID|article:ID|gallery[:lines|article|diff|fonts]
 ///   --appearance light|dark       --size WxH
 ///   --snapshot FILE.png           draw the window to a file and quit
 ///   --wait SECONDS                time to settle before the snapshot
@@ -13,6 +13,8 @@ struct LaunchOptions {
   var demo: DemoTransport.Size?
   var project: URL?
   var screen: Selection?
+  /// Text and math samples instead of the app, for looking at them closely.
+  var gallery: String?
   var appearance: NSAppearance?
   var size: CGSize?
   var snapshot: URL?
@@ -30,6 +32,7 @@ struct LaunchOptions {
       switch parts[0] {
       case "note" where parts.count == 2: self.screen = .note(parts[1])
       case "article" where parts.count == 2: self.screen = .article(parts[1])
+      case "gallery": gallery = parts.count == 2 ? parts[1] : "lines"
       default: self.screen = .newArticles
       }
     }
@@ -109,7 +112,11 @@ enum ProjectLocation {
       styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
     window.titlebarAppearsTransparent = true
     window.titleVisibility = .hidden
-    window.contentView = NSHostingView(rootView: MainWindow(app: app))
+    if let gallery = LaunchOptions.current.gallery {
+      window.contentView = NSHostingView(rootView: RichTextGallery(page: gallery))
+    } else {
+      window.contentView = NSHostingView(rootView: MainWindow(app: app))
+    }
     window.orderFrontRegardless()
     try? await Task.sleep(for: .seconds(wait))
     guard let view = window.contentView?.superview, let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { exit(1) }
