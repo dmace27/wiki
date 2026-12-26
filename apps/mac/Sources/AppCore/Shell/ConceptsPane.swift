@@ -47,7 +47,7 @@ struct ConceptsPane: View {
         LazyVStack(alignment: .leading, spacing: 2) {
           if list.stale {
             Text("These notes changed since the concepts were found.").foregroundStyle(Color.theme(Theme.check)).padding(Theme.sm)
-          } else if list.incomplete {
+          } else if list.incomplete == true {
             Text("Some pages were skipped or couldn’t be searched. Check any remaining pages, then find concepts again.")
               .foregroundStyle(Color.theme(Theme.check)).padding(Theme.sm)
           }
@@ -65,7 +65,7 @@ struct ConceptsPane: View {
       }
       Edge(.horizontal)
       HStack(spacing: Theme.sm) {
-        if list.incomplete && !list.stale {
+        if list.incomplete == true && !list.stale {
           Button("Find concepts again") { app.start(.findConcepts, for: note.noteId) }
             .disabled(app.jobs.isBusy(note.noteId))
         }
