@@ -127,7 +127,7 @@ private struct ProjectSettings: View {
   private func run(_ work: @escaping () async throws -> Void) {
     busy = true
     message = nil
-    Task { do { try await work() } catch { message = error.localizedDescription }; busy = false }
+    Engine.startWrite { do { try await work() } catch { message = error.localizedDescription }; busy = false }
   }
   private func openAnother() {
     let panel = NSOpenPanel()

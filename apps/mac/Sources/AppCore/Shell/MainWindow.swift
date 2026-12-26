@@ -74,7 +74,7 @@ struct MainWindow: View {
 
   private func add(_ waiting: PendingImport) {
     pending = nil
-    Task { await app.importFiles(waiting.files, handwritten: waiting.handwritten) }
+    Engine.startWrite { await app.importFiles(waiting.files, handwritten: waiting.handwritten) }
   }
 }
 

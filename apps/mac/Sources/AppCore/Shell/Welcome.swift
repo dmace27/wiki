@@ -30,7 +30,7 @@ struct Welcome: View {
       HStack(spacing: Theme.sm) {
         Button(button) {
           working = true
-          Task { await app.switchProject(to: folder); working = false }
+          Engine.startWrite { await app.switchProject(to: folder); working = false }
         }
         .buttonStyle(.primary).keyboardShortcut(.defaultAction).disabled(working)
         if failure.code != "missing_project" { Button("Choose another folder") { choose() }.buttonStyle(.quiet) }

@@ -123,7 +123,7 @@ private struct HistoryView: View {
         ArticleHeader(title: title) {
           Button("Done") { reader.closeHistory() }.buttonStyle(.quiet).help("Done (Esc)")
           if history.selected?.restorable == true {
-            Button("Restore this version") { Task { await reader.restore() } }
+            Button("Restore this version") { Engine.startWrite { await reader.restore() } }
               .buttonStyle(.primary).disabled(!history.canRestore)
           }
         }

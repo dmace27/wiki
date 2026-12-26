@@ -28,6 +28,17 @@ public final class Engine: Sendable {
   /// App-wide so switching projects cannot orphan an in-flight write.
   /// Only the quit path waits, and it does so asynchronously.
   static let pendingWrites = DispatchGroup()
+  /// Register a button action before yielding to the main actor. Otherwise
+  /// Quit can arrive before the task reaches its first engine call.
+  @MainActor @discardableResult
+  static func startWrite(_ action: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+    pendingWrites.enter()
+    return Task {
+      defer { pendingWrites.leave() }
+      await action()
+    }
+  }
+
   private static let mutations: Set<String> = [
     "project.open", "project.save_settings", "notes.import", "notes.save_page",
     "articles.add", "articles.discard", "articles.restore", "vault.reindex",
