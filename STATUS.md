@@ -6,6 +6,16 @@ The native app covers import, page review, concept discovery, article approval,
 and vault publication. See [the Mac verification notes](apps/mac/NEXT.md) for
 the review fixes, limitations, and remaining manual checks.
 
+After the independent Opus review, the integrated development suite passed
+296 tests. A subsequent single-version repair test passed all 84 assertions
+for missing, edited and unreadable files. Swift Testing reported 122 tests
+across 19 suites with the packaged engine. The optional speed suite was off.
+The real-model workflow ran separately and passed in 81.6 seconds. The final
+app bundle passed strict signature verification. See [the review follow-up](apps/mac/NEXT.md#opus-review-and-follow-up)
+for the ten findings and fixes.
+
+### Measurements before the Opus review
+
 The release engine and worker processed an invented two-page PDF in 83.4 seconds
 through the Swift workflow test. Reading and transcription took 60.5 seconds,
 concept discovery 4.8 seconds, and writing 17.3 seconds. The local models were

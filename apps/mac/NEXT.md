@@ -31,3 +31,30 @@ cannot establish that a citation supports a claim. It can also miss a synonym.
 Manual checks still useful on a Mac include VoiceOver, notification delivery,
 Finder drops, trackpad zoom, and opening the target file in Obsidian. The
 automated workflow uses invented notes and writes to a disposable vault.
+
+## Opus review and follow-up
+
+Opus 5.6 reviewed the branch through `fe615e3` by inspection. It reported
+six medium-priority findings and four lower-priority findings. The following
+changes address them in review order.
+
+1. A late page confirmation compares the submitted draft with the file on
+   disk before removing it. Separate visits share the same draft queue.
+2. Quit waits for page saves, restores, imports, settings writes, reindexing,
+   and inbox actions. Button handlers register work before their tasks run.
+3. A failed article read clears stale text and offers History. The current
+   snapshot can repair an article even when no earlier version exists.
+   Move a changed source copy aside first so it is preserved.
+4. Handwriting conversion leaves reviewed pages accessible after CLI imports.
+5. Concepts warns when discovery skipped pending pages or failed to search
+   part of the note. Find concepts again refreshes the list.
+6. Settings, health checks, model selection and model release use the same
+   separate queue so a stalled Ollama request cannot block page saves.
+7. Show raw diff exposes source changes that a rendered comparison can hide.
+8. Failed jobs report partial results in background notifications. Cancelled
+   jobs stay quiet.
+9. Transcription progress advances when a queued page was checked meanwhile.
+10. Check again reports a failed reload without clearing the existing list.
+
+The incomplete-list warning records coverage at discovery time. Correcting
+text on an already checked page does not automatically rerun discovery.
