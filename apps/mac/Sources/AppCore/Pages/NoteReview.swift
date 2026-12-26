@@ -114,7 +114,9 @@ import Observation
       index = first ?? pages.firstIndex(where: needsUser) ?? 0
     } else {
       index = min(index, max(pages.count - 1, 0))
-      for page in pages where !saving.contains(page.pageNumber) { edits[page.pageNumber]?.receive(page) }
+      for page in pages where !saving.contains(page.pageNumber) {
+        edits[page.pageNumber]?.receive(page, isOpen: page.pageNumber == self.page?.pageNumber)
+      }
     }
     isLoaded = true
   }

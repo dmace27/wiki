@@ -10,8 +10,10 @@ private func doubtful(_ text: PageText) -> [String] { text.lines.filter { $0.dou
     #expect(PageText(text).string == text)
   }
 
-  @Test func everyLineBreakIsTheSame() {
-    #expect(PageText("a\r\nb\rc\u{2028}d").lines.map(\.text) == ["a", "b", "c", "d"])
+  @Test func onlyLineFeedsAdvanceDoubtNumbers() {
+    let text = PageText("a\r\nb\rc\u{2028}d\u{85}\u{0C}\nlast\r", flags: [flag(3)])
+    #expect(text.lines.count == 3)
+    #expect(doubtful(text) == ["last"])
   }
 
   @Test func doubtsFollowTheirLineWhenLinesChangeAbove() {
@@ -87,18 +89,20 @@ private func doubtful(_ text: PageText) -> [String] { text.lines.filter { $0.dou
     #expect(edit.text.string == "axy\nbz")
   }
 
-  @Test func untouchedTextFollowsATranscription() {
+  @Test func offscreenTextFollowsATranscription() {
     let edit = PageEdit(page("rough"))
-    edit.receive(page("rough", suggestion: "better"))
+    edit.receive(page("rough", suggestion: "better"), isOpen: false)
     #expect(edit.text.string == "better" && !edit.isEdited && edit.offer == nil)
   }
 
-  @Test func aTranscriptionWaitsWhileTheCaretIsHere() {
+  @Test func openTextWaitsForExplicitAcceptance() {
     let edit = PageEdit(page("rough"))
-    edit.selection = TextSpan(caret: .init(line: 0, offset: 2))
     edit.receive(page("rough", suggestion: "better"))
     #expect(edit.text.string == "rough")
+    edit.selection = TextSpan(caret: .init(line: 0, offset: 2))
     edit.selection = nil
+    #expect(edit.text.string == "rough" && edit.offer?.reason == .betterTranscription)
+    edit.takeOffer()
     #expect(edit.text.string == "better" && edit.offer == nil)
   }
 
