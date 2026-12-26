@@ -144,6 +144,22 @@ import Testing
     #expect(review.edit(for: review.pages[1]).text.string.contains("$"))
   }
 
+  @Test func draftsCountOnceAndAreDiscoveredBeforeOpeningPages() async {
+    let review = await opened()
+    review.open(0)
+    review.edit!.replace(0...0, with: ["Checked draft"], step: .other)
+    review.open(5)
+    review.edit!.replace(0...0, with: ["Unchecked draft"], step: .other)
+    review.keepDrafts()
+    #expect(review.additionalChecks == 1)
+
+    let reopened = NoteReview(app: app, noteID: note, draftRoot: root)
+    reopened.discoverDrafts()
+    #expect(reopened.unsaved == [1, 6])
+    await reopened.reload()
+    #expect(reopened.additionalChecks == 1)
+  }
+
   @Test func typedNotesAskForNothing() async {
     let review = await opened("nt_stats")
     #expect(review.allChecked && !review.hasCheckedPages && review.nextNeedingUser == nil)

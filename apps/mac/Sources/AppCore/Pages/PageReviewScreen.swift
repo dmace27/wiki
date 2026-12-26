@@ -5,15 +5,9 @@ import SwiftUI
 struct PageReviewScreen: View {
   let app: AppModel
   let noteID: String
-  @State private var review: NoteReview
+  let review: NoteReview
   @State private var zoom = PageZoom()
   @State private var text = PageTextActions()
-
-  init(app: AppModel, noteID: String) {
-    self.app = app
-    self.noteID = noteID
-    _review = State(initialValue: NoteReview(app: app, noteID: noteID))
-  }
 
   var body: some View {
     Group {

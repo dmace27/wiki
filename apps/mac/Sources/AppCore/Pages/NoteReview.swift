@@ -41,6 +41,18 @@ import Observation
   var page: Page? { pages.indices.contains(index) ? pages[index] : nil }
   var edit: PageEdit? { page.map(edit(for:)) }
 
+  /// Check disk before choosing the initial tab, even for an all-checked note.
+  func discoverDrafts() {
+    guard !isLoaded else { return }
+    unsaved = Set(drafts.load().keys)
+  }
+
+  /// The engine already counts drafts on failed and unchecked pages.
+  var additionalChecks: Int {
+    if !isLoaded { return unsaved.count }
+    return pages.count { !$0.needsYou && unsaved.contains($0.pageNumber) }
+  }
+
   /// Unsaved typing counts: a page isn't settled until it is saved.
   func needsUser(_ page: Page) -> Bool {
     !saving.contains(page.pageNumber) && (page.needsYou || unsaved.contains(page.pageNumber))
@@ -122,6 +134,7 @@ import Observation
   }
 
   private func restoreDrafts() {
+    unsaved = []
     let found = drafts.load()
     for page in pages {
       guard let draft = found[page.pageNumber] else { continue }
