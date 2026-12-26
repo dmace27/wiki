@@ -70,7 +70,7 @@ All image and file paths in responses are absolute.
 folder the CLI exported when it still matches. Pages already suggested are kept.
 
 `notes.write` uses the pages in the saved concept list. A title that isn't in the list
-is one the user typed: it is written from the whole note.
+is one the user typed: it must match usable page text. The note name alone is insufficient.
 
 ## Types
 

@@ -87,7 +87,7 @@ std::string writing_problem(const compiler::BulkCompileItem& item) {
   using enum compiler::CompilerErrorKind;
   switch (item.error_kind.value_or(state_error)) {
     case invalid_concept: return explain_article_problem(item.error);
-    case no_evidence: return "None of the checked pages can be used for this article.";
+    case no_evidence: return "No usable page matched this title. Try the wording in your notes.";
     case model_failed: return "The writing model didn't answer in time.";
     case invalid_state: return "The notes changed while this was being written.";
     case validation_failed:
@@ -305,8 +305,11 @@ Json write_articles(const Request& request, const Emit& emit) {
     // Writing one concept twice would replace the first article.
     if (!seen.emplace(key, true).second) continue;
     const auto known = found.find(key);
-    // Without page numbers the compiler searches the whole note.
-    chosen.push_back({.title = title, .pages = known == found.end() ? std::vector<std::uint32_t>{} : known->second.pages});
+    // Discovery supplies evidence pages. A typed title has to match page
+    // text before the model can use the note as evidence.
+    chosen.push_back({.title = title,
+                      .pages = known == found.end() ? std::vector<std::uint32_t>{} : known->second.pages,
+                      .require_text_match = known == found.end() || known->second.pages.empty()});
   }
 
   const auto& ollama = project.config.providers.llm.ollama;

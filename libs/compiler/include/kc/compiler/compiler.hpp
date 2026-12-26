@@ -34,6 +34,8 @@ struct CompileOptions {
   /// version its concept list was made from, so page numbers found in one
   /// version are never applied to another.
   std::optional<domain::SourceVersionId> source_version_id;
+  /// A note selected by the app is not an explicit CLI evidence override.
+  bool require_text_match{false};
 };
 
 /// Durable identifiers returned after a pending proposal is committed.
@@ -83,6 +85,8 @@ enum class ConceptAction {
 struct ConceptCandidate {
   std::string title;
   std::vector<std::uint32_t> pages;
+  /// For manually entered titles without discovery page references.
+  bool require_text_match{false};
 };
 
 /// A title that discovery could not turn into a compilable concept.

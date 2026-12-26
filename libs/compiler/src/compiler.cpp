@@ -553,7 +553,7 @@ class Compiler::Impl {
             normalize_match_text(candidate.source_name);
         candidate.relevance_score =
             all_pages ? 0U
-                      : relevance_score(candidate.source_name, candidate.page.text,
+                      : relevance_score(options.require_text_match ? "" : candidate.source_name, candidate.page.text,
                                         options.concept_title);
         if (candidate.relevance_score != 0U || !requested_sources.empty()) {
           candidates.push_back(std::move(candidate));
@@ -568,7 +568,7 @@ class Compiler::Impl {
             return candidate.relevance_score != 0U;
           });
       // Pages chosen by concept discovery are all kept; ranking only orders them.
-      if (has_lexical_match && page_filter.empty()) {
+      if ((has_lexical_match || options.require_text_match) && page_filter.empty()) {
         std::erase_if(candidates, [](const CandidatePage& candidate) {
           return candidate.relevance_score == 0U;
         });
@@ -801,7 +801,8 @@ class Compiler::Impl {
           item.result = compile({.concept_title = candidate.title,
                                  .source_ids = {source_id},
                                  .page_numbers = candidate.pages,
-                                 .source_version_id = pinned});
+                                 .source_version_id = pinned,
+                                 .require_text_match = candidate.require_text_match});
           item.outcome = BulkCompileOutcome::proposed;
           consecutive_model_failures = 0;
         } catch (const CompilerError& error) {

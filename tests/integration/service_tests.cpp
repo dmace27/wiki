@@ -571,15 +571,20 @@ TEST_CASE("writing keeps to the version whose concepts were shown", "[service]")
   const auto app = App::open();
   const auto note = app->write_articles();
   CHECK(app->new_articles().size() == 2U);
-  // A typed title is written from the whole note, repeated ones only once.
+  // A typed title is written from matching text, repeated ones only once.
   CHECK(app->done("notes.write", {{"note_id", note}, {"version_id", app->version(note)},
-                                  {"titles", {"Long-Run Behavior", "long-run  behavior", "Markov Chains"}}}) ==
+                                  {"titles", {"Markov Chain", "markov  chain", "Markov Chains"}}}) ==
         json{{"written", 1}, {"failed", 0}});
   const auto items = app->items();
   REQUIRE(items.size() == 2U);
   CHECK(items[0]["outcome"] == "proposed");
   CHECK(items[0]["proposal_id"].is_string());
   CHECK(items[1]["outcome"] == "already_open");
+
+  CHECK(app->done("notes.write", {{"note_id", note}, {"version_id", app->version(note)},
+                                  {"titles", {"Exam preparation"}}}) == json{{"written", 0}, {"failed", 1}});
+  CHECK(app->items()[0]["error"].get<std::string>().find("matched") != std::string::npos);
+  CHECK(app->new_articles().size() == 3U);
 
   auto last = app->job("notes.write", {{"note_id", note}, {"version_id", "ver_old"}, {"titles", {"X"}}});
   CHECK(last["error"]["code"] == "changed");
@@ -591,7 +596,7 @@ TEST_CASE("writing keeps to the version whose concepts were shown", "[service]")
   CHECK(app->items()[0]["error"].get<std::string>().find("file name") != std::string::npos);
 
   app->ollama->answer = [](const json&) { return "not JSON"; };
-  static_cast<void>(app->done("notes.write", {{"note_id", note}, {"version_id", app->version(note)}, {"titles", {"Ergodicity"}}}));
+  static_cast<void>(app->done("notes.write", {{"note_id", note}, {"version_id", app->version(note)}, {"titles", {"Distribution"}}}));
   CHECK(app->items()[0]["outcome"] == "failed");
 }
 
