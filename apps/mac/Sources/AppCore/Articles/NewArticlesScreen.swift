@@ -34,11 +34,6 @@ struct NewArticlesScreen: View {
       await inbox.load()
       await ArticleRehearsal.run(app: app, citations: citations)
     }
-    // Moving a file that was in the way happens outside the app, so look again
-    // when the user comes back from doing it.
-    .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-      Task { await inbox.load() }
-    }
     .onAppear { inbox.setOnScreen(true) }
     .onDisappear { inbox.setOnScreen(false) }
   }
@@ -129,6 +124,7 @@ private struct NewArticleView: View {
           Button("Add to vault") { inbox.addSelected() }
             .buttonStyle(.primary).keyboardShortcut(.return, modifiers: .command).help("Add to vault (⌘↩)")
         } else if article.fileInTheWay {
+          Button("Check again") { Task { await inbox.load() } }.buttonStyle(.quiet)
           Button("Open that file") { app.openInObsidian(article.path) }.buttonStyle(.primary)
         }
       }

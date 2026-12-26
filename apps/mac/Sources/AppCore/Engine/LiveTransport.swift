@@ -49,6 +49,12 @@ public final class LiveTransport: Transport, @unchecked Sendable {
       // Efficiency cores where possible, so the Mac stays responsive.
       process.qualityOfService = .utility
       let input = Pipe(), output = Pipe()
+      // A helper that exits before reading stdin must produce an error, not
+      // terminate the entire app with SIGPIPE. Scope this to the pipe.
+      guard fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1) != -1 else {
+        continuation.finish(throwing: EngineError(code: "internal", message: "Couldn't prepare the helper input."))
+        return
+      }
       process.standardInput = input
       process.standardOutput = output
       process.standardError = FileHandle.nullDevice
@@ -82,7 +88,7 @@ public final class LiveTransport: Transport, @unchecked Sendable {
         process.waitUntilExit()
         // A crash or an outside kill leaves no final event; never report that as success.
         continuation.finish(throwing: finished ? nil : EngineError(
-          code: "internal", message: "The helper stopped early. Finished pages are saved, so you can start again."))
+          code: "internal", message: "The helper stopped early. Try starting the job again."))
       }
     }
   }

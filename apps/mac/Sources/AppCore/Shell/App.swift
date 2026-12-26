@@ -101,7 +101,7 @@ public struct KnowledgeCompilerApp: App {
   func application(_ application: NSApplication, open urls: [URL]) { app.filesToAdd = urls }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-    guard let job = app.jobs.running, !app.isDemo else { return .terminateNow }
+    guard let job = app.jobs.running, !app.isDemo else { return app.inbox.prepareToQuit() }
     let alert = NSAlert()
     alert.messageText = "Stop working on \(job.noteName)?"
     alert.informativeText = "Finished work is kept, and you can start again later."
@@ -109,7 +109,7 @@ public struct KnowledgeCompilerApp: App {
     alert.addButton(withTitle: "Quit")
     guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
     app.jobs.stop(job.noteID)
-    return .terminateNow
+    return app.inbox.prepareToQuit()
   }
 
   /// With work running, closing the window leaves the app in the Dock.

@@ -340,8 +340,15 @@ import Observation
     }
   }
 
-  /// The user's last answers must reach the engine even if they quit right
-  /// after giving them. These calls are quick; the limit only stops a hang.
+  /// Let AppKit keep processing events while a slow vault write finishes.
+  func prepareToQuit() -> NSApplication.TerminateReply {
+    commitDiscards()
+    guard unfinished.wait(timeout: .now()) == .timedOut else { return .terminateNow }
+    unfinished.notify(queue: .main) { NSApp.reply(toApplicationShouldTerminate: true) }
+    return .terminateLater
+  }
+
+  /// Fallback for termination notifications outside the ordinary quit path.
   func finishBeforeQuitting() {
     commitDiscards()
     _ = unfinished.wait(timeout: .now() + 10)
