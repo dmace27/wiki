@@ -72,6 +72,22 @@ import Testing
     #expect(files().isEmpty)
   }
 
+  @Test func lateConfirmationCannotEraseANewerVisit() async throws {
+    let first = await opened()
+    let second = await opened()
+    first.open(5)
+    second.open(5)
+    first.edit!.replace(0...0, with: ["Submitted"], step: .other)
+    let save = try #require(first.confirm())
+    // The save task cannot resume on the main actor until we yield.
+    second.edit!.replace(0...0, with: ["Newer"], step: .other)
+    second.keepDrafts()
+    await save.value
+    first.keepDrafts()
+    let reopened = await opened()
+    #expect(reopened.edit(for: reopened.pages[5]).text.lines.first?.text == "Newer")
+  }
+
   @Test func turningThePageWritesTheDraft() async {
     let review = await opened()
     review.open(5)

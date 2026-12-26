@@ -17,7 +17,8 @@ struct Draft: Codable, Equatable, Sendable {
 /// Files are written in order on a queue of their own, so typing never waits.
 final class DraftStore: Sendable {
   let folder: URL
-  private let queue = DispatchQueue(label: "kc.drafts", qos: .utility)
+  // Separate visits to the same note must serialize compare-and-delete with writes.
+  private static let queue = DispatchQueue(label: "kc.drafts", qos: .utility)
 
   init(root: URL, project: URL, noteID: String) {
     let key = SHA256.hash(data: Data(project.standardizedFileURL.path.utf8)).prefix(8)
@@ -35,7 +36,7 @@ final class DraftStore: Sendable {
   }
 
   func write(_ draft: Draft) {
-    queue.async { [self] in
+    Self.queue.async { [self] in
       do {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try JSONEncoder().encode(draft).write(to: file(draft), options: .atomic)
@@ -45,11 +46,22 @@ final class DraftStore: Sendable {
     }
   }
 
-  func remove(_ page: Int) { queue.async { [self] in remove(page, except: nil) } }
+  func remove(_ page: Int) { Self.queue.async { [self] in remove(page, except: nil) } }
+
+  /// A save from an earlier visit must never delete a newer edit.
+  func removeIfUnchanged(_ sent: Draft) {
+    Self.queue.async { [self] in
+      let path = file(sent)
+      guard let data = try? Data(contentsOf: path),
+        let current = try? JSONDecoder().decode(Draft.self, from: data),
+        current == sent else { return }
+      try? FileManager.default.removeItem(at: path)
+    }
+  }
 
   /// Drafts by page. If a page has several, the newest wins.
   func load() -> [Int: Draft] {
-    queue.sync {
+    Self.queue.sync {
       let dated = files().map { file -> (URL, Date) in
         (file, (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast)
       }
@@ -63,7 +75,7 @@ final class DraftStore: Sendable {
   }
 
   /// Wait until everything asked for is on disk.
-  func flush() { queue.sync {} }
+  func flush() { Self.queue.sync {} }
 
   private func file(_ draft: Draft) -> URL {
     folder.appendingPathComponent("\(draft.pageNumber)-\(draft.sha.prefix(16)).json")

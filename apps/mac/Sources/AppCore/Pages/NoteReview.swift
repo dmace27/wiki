@@ -187,6 +187,7 @@ import Observation
     guard needsUser(page) else { openNextNeedingUser(); return nil }
     let edit = edit(for: page), sent = edit.text.string, number = page.pageNumber
     let wasEdited = edit.isEdited
+    let submitted = edit.draft
     edit.selection = nil
     keepDrafts()
     saving.insert(number)
@@ -198,8 +199,14 @@ import Observation
         saving.remove(number)
         if let place = pages.firstIndex(where: { $0.pageNumber == number }) { pages[place] = saved }
         edit.saved(saved, sent: sent)
-        writeDrafts()  // removes this page's draft unless more was typed
-        if !edit.isEdited { drafts.remove(number) }
+        // saved() triggers onChange too. Do not let the ordinary undo
+        // cleanup erase a different visit's draft when the timer fires.
+        if !edit.isEdited {
+          undrafted.remove(number)
+          drafts.removeIfUnchanged(submitted)
+        } else {
+          writeDrafts()
+        }
         await app.refresh()
       } catch {
         saving.remove(number)
