@@ -3,8 +3,8 @@ import Testing
 @testable import AppCore
 
 @MainActor @Suite struct AppModelTests {
-  private func app(_ size: DemoTransport.Size = .normal, step: Double = 0) async -> AppModel {
-    let model = AppModel(project: URL(fileURLWithPath: "/demo"), isDemo: true) { DemoTransport(size, step: step) }
+  private func app(_ size: DemoTransport.Size = .normal, step: Double = 0, failingItem: Int? = nil) async -> AppModel {
+    let model = AppModel(project: URL(fileURLWithPath: "/demo"), isDemo: true) { DemoTransport(size, step: step, failingItem: failingItem) }
     await model.open()
     return model
   }
@@ -36,6 +36,20 @@ import Testing
     #expect(app.note(note.noteId)?.needsYou == 0)
   }
 
+  @Test func importingTypedPDFAsHandwritingReplacesTypedPages() async throws {
+    let app = await app(.empty)
+    let file = URL(fileURLWithPath: "/x/Week 10.pdf")
+    await app.importFiles([file], handwritten: false)
+    try await settle(app) { app.jobs.running == nil }
+    let typed = try #require(app.status?.notes.first)
+    #expect(typed.pages.ready == 6)
+    await app.importFiles([file], handwritten: true)
+    try await settle(app) { app.jobs.running == nil }
+    #expect(app.status?.notes.count == 1)
+    #expect(app.note(typed.noteId)?.needsYou == 6)
+    #expect(app.note(typed.noteId)?.withoutSuggestion == 0)
+  }
+
   @Test func theSameWorkIsNeverQueuedTwiceAndJobsRunOneAtATime() async throws {
     let app = await app(step: 0.05)
     app.start(.findConcepts, for: "nt_stats")
@@ -65,6 +79,37 @@ import Testing
     app.start(.findConcepts, for: "nt_stats")
     try await settle(app) { app.jobs.running == nil }
     #expect(app.jobs.failures["nt_stats"] == "Ollama isn't running.")
+  }
+
+  @Test func partialTranscriptionNamesFailedPage() async throws {
+    let app = await app(failingItem: 2)
+    app.start(.read(retryFailed: false), for: "nt_new")
+    try await settle(app) { app.jobs.running == nil }
+    #expect(app.note("nt_new")?.withoutSuggestion == 1)
+    #expect(app.jobs.failures["nt_new"] == "Page 2: Model request failed.")
+  }
+
+  @Test func failedArticleDoesNotReportSuccess() async throws {
+    let app = await app(failingItem: 1)
+    var succeeded: Bool?
+    app.jobs.onFinish = { _, success in succeeded = success }
+    app.start(.write(titles: ["Variance"], version: "demo"), for: "nt_stats")
+    try await settle(app) { app.jobs.running == nil }
+    #expect(succeeded == false)
+    #expect(app.jobs.failures["nt_stats"] == "Variance: Model request failed.")
+  }
+
+  @Test func stopDuringCompletionPreventsTranscription() async throws {
+    let app = await app()
+    let finish = app.jobs.onFinish
+    app.jobs.onFinish = { job, success in
+      app.jobs.stop(job.noteID)
+      await finish(job, success)
+    }
+    app.start(.read(retryFailed: false), for: "nt_new")
+    try await settle(app) { app.jobs.running == nil }
+    #expect(app.note("nt_new")?.withoutSuggestion == 6)
+    app.jobs.onFinish = finish
   }
 
   @Test func arrowKeysWalkTheSidebarAndStopAtItsEnds() {

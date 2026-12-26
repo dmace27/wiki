@@ -95,7 +95,9 @@ public struct Toast: Equatable, Identifiable {
   /// work, never on a timer.
   public func refresh() async {
     do {
-      let fresh = Self.sorted(try await engine.status())
+      let project = engine
+      let fresh = Self.sorted(try await project.status())
+      guard project === engine else { return }
       if fresh != status { status = fresh }
     } catch { show(error) }
   }
@@ -122,11 +124,20 @@ public struct Toast: Equatable, Identifiable {
   /// Import files and start reading them right away.
   public func importFiles(_ files: [URL], handwritten: Bool) async {
     do {
-      let results = try await engine.importFiles(files, handwritten: handwritten)
+      let project = engine
+      let typed = Set(status?.notes.filter { !$0.handwritten }.map(\.noteId) ?? [])
+      let results = try await project.importFiles(files, handwritten: handwritten)
+      guard project === engine else { return }
       await refresh()
+      guard project === engine else { return }
       let imported = results.files.compactMap(\.noteId)
       if let first = imported.first { selection = .note(first) }
-      for id in imported where note(id)?.wasRead == false { start(.read(retryFailed: false), for: id) }
+      // Old typed pages still count as read until the replacement commits.
+      for file in results.files where file.error == nil {
+        guard let id = file.noteId, let note = note(id) else { continue }
+        let converted = handwritten && note.handwritten && typed.contains(id)
+        if !note.wasRead || converted { start(.read(retryFailed: false), for: id) }
+      }
       if let failed = results.files.first(where: { $0.error != nil }) {
         let name = URL(fileURLWithPath: failed.path).lastPathComponent
         show(EngineError(code: "invalid_input", message: "Couldn't add \(name). \(failed.error ?? "")"))
@@ -144,7 +155,7 @@ public struct Toast: Equatable, Identifiable {
 
   private func finished(_ job: Job, succeeded: Bool) async {
     await refresh()
-    guard succeeded, let note = note(job.noteID) else { return }
+    guard !Task.isCancelled, succeeded, let note = note(job.noteID) else { return }
     // Reading handwriting leaves rough text. Go straight on to the better
     // transcription, so the user returns to pages that are ready to check.
     if case .read = job.kind, note.handwritten, note.withoutSuggestion > 0 {

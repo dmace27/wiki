@@ -9,8 +9,9 @@ enum Ollama {
   /// The job itself then explains what is wrong.
   @MainActor static func ensureRunning(_ engine: Engine) async {
     func answers() async -> Bool { (try? await engine.settings().ollamaRunning) ?? false }
+    guard !Task.isCancelled else { return }
     if await answers() { return }
-    guard NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty,
+    guard !Task.isCancelled, NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty,
       let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
     else { return }
     let options = NSWorkspace.OpenConfiguration()

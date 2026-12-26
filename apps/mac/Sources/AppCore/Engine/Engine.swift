@@ -27,7 +27,9 @@ public enum Param: Encodable, Sendable {
 public final class Engine: Sendable {
   public let project: URL
   private let transport: Transport
-  /// Serial, so two quick calls never compete for the database.
+  /// Ollama probes can block on network timeouts. Keep them off the queue
+  /// that serializes interactive requests such as page saves.
+  private let probes = DispatchQueue(label: "kc.engine.ollama", qos: .utility)
   private let queue = DispatchQueue(label: "kc.engine", qos: .userInitiated)
 
   public init(project: URL, transport: Transport) {
@@ -59,7 +61,8 @@ public final class Engine: Sendable {
   func call<T: Decodable & Sendable>(_ method: String, _ params: [String: Param] = [:]) async throws -> T {
     let request = try encode(method, params)
     return try await withCheckedThrowingContinuation { continuation in
-      queue.async { [transport] in
+      let destination = method == "project.settings" ? probes : queue
+      destination.async { [transport] in
         continuation.resume(with: Result {
           let response = try Self.decoder.decode(Response<T>.self, from: transport.call(request))
           if let result = response.result, response.ok { return result }

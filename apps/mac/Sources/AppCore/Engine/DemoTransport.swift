@@ -16,10 +16,13 @@ public final class DemoTransport: Transport, @unchecked Sendable {
   private var proposals: [JSON] = []
   private var articles: [JSON] = []
   private let folder: URL
+  private let failingItem: Int?
   private let step: TimeInterval
 
   /// `step` is how long one page or article takes in a pretend job.
-  public init(_ size: Size = .normal, step: TimeInterval = 0.4) {
+  /// Set failingItem to a one-based position in a transcription or writing job.
+  public init(_ size: Size = .normal, step: TimeInterval = 0.4, failingItem: Int? = nil) {
+    self.failingItem = failingItem
     self.step = step
     // Shared by every demo in this process: tests make many, and drawing is slow.
     folder = FileManager.default.temporaryDirectory.appendingPathComponent("kc-demo-\(getpid())")
@@ -306,8 +309,15 @@ public final class DemoTransport: Transport, @unchecked Sendable {
     case "notes.import":
       let handwritten = params["handwritten"] as! Bool
       return ["files": (params["paths"] as! [String]).map { path -> JSON in
+        // Demo paths stand in for the live importer's file hashes.
+        if let index = notes.firstIndex(where: { $0["path"] as? String == path }) {
+          let id = notes[index]["note_id"] as! String
+          if handwritten { notes[index]["handwritten"] = true }
+          return ["path": path, "note_id": id, "already_imported": true, "looks_handwritten": handwritten]
+        }
         let id = "nt_\(UUID().uuidString.prefix(6))"
         addNote(id, URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent, handwritten: handwritten, count: 6, checked: 0, read: false)
+        notes[notes.count - 1]["path"] = path
         return ["path": path, "note_id": id, "already_imported": false, "looks_handwritten": handwritten]
       }]
     case "notes.pages":
@@ -403,6 +413,10 @@ public final class DemoTransport: Transport, @unchecked Sendable {
             let waiting = lock.withLock { pages[note]!.indices.filter { pages[note]![$0]["state"] as! String == "to_check" && pages[note]![$0]["suggestion"] == nil } }
             try await work(waiting.count) { index in
               let page = waiting[index]
+              if self.failingItem == index + 1 {
+                emit(["event": "item", "page_number": page + 1, "outcome": "failed", "error": "Model request failed."])
+                return
+              }
               self.pages[note]![page]["suggestion"] = Self.suggestion(Self.lines[page % Self.lines.count])
               emit(["event": "item", "page_number": page + 1, "outcome": "suggested"])
             }
@@ -412,6 +426,10 @@ public final class DemoTransport: Transport, @unchecked Sendable {
           case "notes.write":
             let titles = params["titles"] as! [String]
             try await work(titles.count) { index in
+              if self.failingItem == index + 1 {
+                emit(["event": "item", "title": titles[index], "outcome": "failed", "error": "Model request failed."])
+                return
+              }
               self.propose("prp_\(UUID().uuidString.prefix(6))", titles[index], Self.document(titles[index], "## Explanation\n\nA short example article. [^pg_nt_prob8_1]", sources: [1]), before: nil)
               self.concepts[note] = self.concepts[note]?.map { var c = $0; if c["title"] as? String == titles[index] { c["action"] = "waiting" }; return c }
               emit(["event": "item", "title": titles[index], "outcome": "proposed"])

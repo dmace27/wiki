@@ -68,7 +68,7 @@ struct NoteScreen: View {
         }
       }
       if app.jobs.isBusy(noteID) {
-        Button("Stop") { app.jobs.stop(noteID) }.buttonStyle(.quiet).help("Stop. Finished pages are kept.")
+        Button("Stop") { app.jobs.stop(noteID) }.buttonStyle(.quiet).help(app.jobs.job(for: noteID)?.stopMessage ?? "Stop")
       } else { menu(note) }
     }
     .padding(.leading, Theme.xl).padding(.trailing, Theme.md)
@@ -110,7 +110,7 @@ struct NoteScreen: View {
     if let failure = app.jobs.failures[noteID] {
       HStack(spacing: Theme.sm) {
         Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.theme(Theme.failed))
-        Text(failure).lineLimit(3).textSelection(.enabled)
+        Text(failure).lineLimit(3).textSelection(.enabled).help(failure)
         Spacer()
         Button { app.jobs.dismissFailure(noteID) } label: { Image(systemName: "xmark") }
           .buttonStyle(.quiet).accessibilityLabel("Dismiss")
