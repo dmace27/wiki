@@ -343,8 +343,13 @@ import Observation
   /// Let AppKit keep processing events while a slow vault write finishes.
   func prepareToQuit() -> NSApplication.TerminateReply {
     commitDiscards()
-    guard unfinished.wait(timeout: .now()) == .timedOut else { return .terminateNow }
-    unfinished.notify(queue: .main) { NSApp.reply(toApplicationShouldTerminate: true) }
+    // Inbox tasks register synchronously, before their engine calls begin.
+    // Wait for those first, then drain writes from every project and screen.
+    if unfinished.wait(timeout: .now()) == .success,
+      Engine.pendingWrites.wait(timeout: .now()) == .success { return .terminateNow }
+    unfinished.notify(queue: .main) {
+      Engine.pendingWrites.notify(queue: .main) { NSApp.reply(toApplicationShouldTerminate: true) }
+    }
     return .terminateLater
   }
 

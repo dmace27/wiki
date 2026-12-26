@@ -155,7 +155,13 @@ public struct Toast: Equatable, Identifiable {
 
   private func finished(_ job: Job, succeeded: Bool) async {
     await refresh()
-    guard !Task.isCancelled, succeeded, let note = note(job.noteID) else { return }
+    guard !Task.isCancelled, let note = note(job.noteID) else { return }
+    guard succeeded else {
+      if !isDemo, NSApp?.isActive == false {
+        Notifier.tell("Work on \(note.name) needs attention", "Open the note to see what failed and what was saved.")
+      }
+      return
+    }
     // Reading handwriting leaves rough text. Go straight on to the better
     // transcription, so the user returns to pages that are ready to check.
     if case .read = job.kind, note.handwritten, note.withoutSuggestion > 0 {
@@ -165,7 +171,7 @@ public struct Toast: Equatable, Identifiable {
     guard !isDemo, NSApp?.isActive == false else { return }
     switch job.kind {
     case .read, .suggest:
-      if note.needsYou > 0 { Notifier.tell("\(note.name) is ready to check", "\(note.needsYou) pages") }
+      if note.needsYou > 0 { Notifier.tell("\(note.name) is ready to check", note.needsYou == 1 ? "1 page" : "\(note.needsYou) pages") }
     case .findConcepts: Notifier.tell("Concepts found in \(note.name)", "Choose which to write about")
     case .write: Notifier.tell("New articles are ready", "From \(note.name)")
     }

@@ -192,7 +192,10 @@ import Observation
     keepDrafts()
     saving.insert(number)
     openNextNeedingUser()
+    // Cover the gap between the click and the task starting its engine call.
+    Engine.pendingWrites.enter()
     return Task {
+      defer { Engine.pendingWrites.leave() }
       do {
         let saved = try await engine.save(page, of: noteID, text: sent)
         saveCount += 1

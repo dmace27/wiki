@@ -25,6 +25,17 @@ public enum Param: Encodable, Sendable {
 
 /// Typed access to every method in ENGINE.md.
 public final class Engine: Sendable {
+  /// App-wide so switching projects cannot orphan an in-flight write.
+  /// Only the quit path waits, and it does so asynchronously.
+  static let pendingWrites = DispatchGroup()
+  private static let mutations: Set<String> = [
+    "project.open", "project.save_settings", "notes.import", "notes.save_page",
+    "articles.add", "articles.discard", "articles.restore", "vault.reindex",
+  ]
+  private static let networkMethods: Set<String> = [
+    "project.settings", "project.health", "project.save_settings", "project.release_models",
+  ]
+
   public let project: URL
   private let transport: Transport
   /// Ollama probes can block on network timeouts. Keep them off the queue
@@ -59,9 +70,12 @@ public final class Engine: Sendable {
   }
 
   func call<T: Decodable & Sendable>(_ method: String, _ params: [String: Param] = [:]) async throws -> T {
+    let writes = Self.mutations.contains(method)
+    if writes { Self.pendingWrites.enter() }
+    defer { if writes { Self.pendingWrites.leave() } }
     let request = try encode(method, params)
     return try await withCheckedThrowingContinuation { continuation in
-      let destination = method == "project.settings" ? probes : queue
+      let destination = Self.networkMethods.contains(method) ? probes : queue
       destination.async { [transport] in
         continuation.resume(with: Result {
           let response = try Self.decoder.decode(Response<T>.self, from: transport.call(request))
