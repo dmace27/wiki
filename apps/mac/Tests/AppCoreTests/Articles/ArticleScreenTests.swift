@@ -375,3 +375,41 @@ private func failed(_ code: String, _ message: String) -> [String: Any] { ["ok":
     #expect(spy.calls("articles.restore_preview").count == 2)
   }
 }
+
+@MainActor @Suite(.serialized) struct EngineSchedulingTests {
+  @Test(arguments: ["notes.save_page", "articles.restore", "notes.import", "vault.reindex"])
+  func quitWaitsForWrites(_ method: String) async throws {
+    let spy = SpyTransport(.empty)
+    let engine = Engine(project: URL(fileURLWithPath: "/demo"), transport: spy)
+    let gate = DispatchSemaphore(value: 0)
+    spy.override(method) { _ in
+      _ = gate.wait(timeout: .now() + 5)
+      return ok([:])
+    }
+    let task = Task { () throws -> Nothing in try await engine.call(method) }
+    #expect(await eventually { !spy.calls(method).isEmpty })
+    #expect(Engine.pendingWrites.wait(timeout: .now()) == .timedOut)
+    gate.signal()
+    _ = try await task.value
+    #expect(Engine.pendingWrites.wait(timeout: .now()) == .success)
+  }
+
+  @Test(arguments: ["project.settings", "project.health", "project.save_settings", "project.release_models"])
+  func stalledProbeDoesNotBlockSaving(_ method: String) async throws {
+    let spy = SpyTransport(.empty)
+    let engine = Engine(project: URL(fileURLWithPath: "/demo"), transport: spy)
+    let gate = DispatchSemaphore(value: 0)
+    spy.override(method) { _ in
+      _ = gate.wait(timeout: .now() + 5)
+      return ok([:])
+    }
+    spy.override("notes.save_page") { _ in ok([:]) }
+    let probe = Task { () throws -> Nothing in try await engine.call(method) }
+    #expect(await eventually { !spy.calls(method).isEmpty })
+    let save = Task { () throws -> Nothing in try await engine.call("notes.save_page") }
+    #expect(await eventually { !spy.calls("notes.save_page").isEmpty })
+    gate.signal()
+    _ = try await probe.value
+    _ = try await save.value
+  }
+}
