@@ -316,9 +316,10 @@ Json note_concepts(const Request& request) {
   auto database = project.read_state();
   const auto note = find_note(database, request.text("note_id"));
   const auto saved = load_concepts(project, note.id);
-  if (!saved) return {{"found", false}, {"stale", false}, {"concepts", Json::array()}};
+  if (!saved) return {{"found", false}, {"stale", false}, {"incomplete", false}, {"concepts", Json::array()}};
   return {{"found", true},
           {"stale", saved->list.source_version_id != note.version},
+          {"incomplete", !saved->complete || saved->skipped_pending_pages},
           {"version_id", saved->list.source_version_id.value},
           {"concepts", concepts_json(database, saved->list.concepts)}};
 }

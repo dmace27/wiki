@@ -31,9 +31,12 @@ Json status_json(const Project& project) {
     }
     // A cancelled conversion still has the old typed pages on disk. Offer
     // Read again after reopening, just as notes.read would start over.
+    // A CLI import can also set this flag after review. In that case
+    // notes.read refuses conversion, so keep the checked pages accessible.
     const bool conversion_pending = source.handwritten && source.page_count != 0U &&
         Statement(database, "SELECT 1 FROM source_pages WHERE source_version_id = ? "
-                            "AND is_current = 1 AND force_ocr = 0 LIMIT 1",
+                            "AND is_current = 1 GROUP BY source_version_id "
+                            "HAVING MIN(force_ocr) = 0 AND MAX(text_status = 'reviewed') = 0",
                   {source.latest_version_id.value}).next();
     const auto concepts = load_concepts(project, source.source_id);
     notes.push_back({{"note_id", source.source_id.value},

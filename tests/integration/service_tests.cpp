@@ -5,6 +5,7 @@
 #include "../test_support.hpp"
 
 #include "kc/domain/sha256.hpp"
+#include "kc/import/source_importer.hpp"
 #include "kc/review/review_service.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -385,6 +386,19 @@ TEST_CASE("an interrupted handwriting conversion still needs reading after reope
   CHECK(app->ok("project.status")["notes"][0]["was_read"] == true);
 }
 
+TEST_CASE("marking a reviewed scan as handwriting outside the app keeps it readable", "[service]") {
+  const auto app = App::open();
+  const auto note = app->read_scan();
+  static_cast<void>(app->ok("notes.save_page", App::save_params(note, app->page(note, 2), "Checked")));
+  kc::source_import::SourceImporter importer(app->project);
+  static_cast<void>(importer.import_file(app->scratch.path() / "Week 1.pdf",
+                                         {.source_id = kc::domain::SourceId{note}, .handwritten = true}));
+  const auto status = app->ok("project.status")["notes"][0];
+  CHECK(status["handwritten"] == true);
+  CHECK(status["was_read"] == true);
+  CHECK(app->page(note, 2)["text"] == "Checked");
+}
+
 TEST_CASE("reading reports progress and retries only failed pages", "[service]") {
   const auto app = App::open();
   const auto note = app->import("Week 1.pdf", "%PDF-1.4\nfixture");
@@ -502,6 +516,25 @@ TEST_CASE("suggestions live in a folder the app cleans up", "[service]") {
   CHECK(app->review_folders(note).empty());
 }
 
+TEST_CASE("editing a queued draft during transcription advances progress", "[service]") {
+  const auto app = App::open();
+  const auto note = app->read_scan();
+  const auto folder = app->scratch.path() / "my review";
+  const auto batch = kc::review::ReviewService(app->project).export_pending_pages({note}, folder);
+  REQUIRE(batch.pages.size() == 3U);
+  app->ollama->answer = [draft = batch.pages[1].text_path](const json&) {
+    write(draft, "Edited during transcription");
+    return "Transcribed";
+  };
+  CHECK(app->done("notes.suggest", {{"note_id", note}}) == json{{"suggested", 2}, {"failed", 0}});
+  std::vector<int> progress;
+  for (const auto& event : app->events) {
+    if (event["event"] == "progress") progress.push_back(event.at("done").get<int>());
+  }
+  CHECK(progress == std::vector<int>{0, 1, 2, 3});
+  CHECK(app->items().size() == 2U);
+}
+
 TEST_CASE("suggestions reuse a folder the user exported and never remove it", "[service]") {
   const auto app = App::open();
   const auto note = app->read_scan();
@@ -542,17 +575,43 @@ TEST_CASE("jobs explain a missing model before any work", "[service]") {
   CHECK(app->job("notes.find_concepts", {{"note_id", note}})["error"]["code"] == "model_unavailable");
 }
 
+TEST_CASE("concepts remember pages skipped before review", "[service]") {
+  const auto app = App::open();
+  const auto note = app->read_scan();
+  app->ollama->answer = compile_answer;
+  static_cast<void>(app->done("notes.find_concepts", {{"note_id", note}}));
+  for (const auto number : {2U, 3U, 4U}) {
+    static_cast<void>(app->ok("notes.save_page", App::save_params(note, app->page(note, number), "Checked")));
+  }
+  CHECK(app->ok("notes.concepts", {{"note_id", note}})["incomplete"] == true);
+  static_cast<void>(app->done("notes.find_concepts", {{"note_id", note}}));
+  CHECK(app->ok("notes.concepts", {{"note_id", note}})["incomplete"] == false);
+}
+
+TEST_CASE("a saved search with failed windows still offers its concepts", "[service]") {
+  const auto app = App::open();
+  const auto note = app->write_articles();
+  const auto path = app->project / ".knowledge-compiler" / "app-concepts" / (note + ".json");
+  auto saved = json::parse(read(path));
+  saved["complete"] = false;
+  write(path, saved.dump());
+  const auto list = app->ok("notes.concepts", {{"note_id", note}});
+  CHECK(list["incomplete"] == true);
+  CHECK(list["concepts"].size() == 2U);
+}
+
 TEST_CASE("concepts are saved, refreshed, and marked stale", "[service]") {
   const auto app = App::open();
   const auto unread = app->import("Later.txt", "Some later notes.\n");
   CHECK(app->ok("notes.concepts", {{"note_id", unread}}) ==
-        json{{"found", false}, {"stale", false}, {"concepts", json::array()}});
+        json{{"found", false}, {"stale", false}, {"incomplete", false}, {"concepts", json::array()}});
   CHECK(app->job("notes.find_concepts", {{"note_id", unread}})["error"]["code"] == "invalid_input");
 
   const auto note = app->write_articles();
   auto list = app->ok("notes.concepts", {{"note_id", note}});
   CHECK(list["found"] == true);
   CHECK(list["stale"] == false);
+  CHECK(list["incomplete"] == false);
   CHECK(list["version_id"] == app->version(note));
   CHECK(list["concepts"][0]["pages"] == json{1});
   // Found as new, but an article is waiting for each by now.

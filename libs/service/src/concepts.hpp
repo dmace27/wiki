@@ -17,6 +17,8 @@ struct SavedConcepts {
   compiler::ConceptList list;
   /// False when some pages could not be searched.
   bool complete{false};
+  /// Pages excluded at discovery time may have been checked since then.
+  bool skipped_pending_pages{false};
 };
 
 /// Returns nothing when no list was saved or it is unreadable.

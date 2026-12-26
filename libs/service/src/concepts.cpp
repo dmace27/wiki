@@ -31,7 +31,9 @@ std::optional<SavedConcepts> load_concepts(const Project& project, const domain:
   const auto document = nlohmann::json::parse(input, nullptr, false);
   try {
     SavedConcepts saved{.list = compiler::parse_concept_list(document),
-                        .complete = document.value("complete", false)};
+                        .complete = document.value("complete", false),
+                        .skipped_pending_pages = document.contains("pending_review_pages") &&
+                                                 !document.at("pending_review_pages").empty()};
     if (saved.list.source_id != note) return std::nullopt;
     return saved;
   } catch (const std::exception&) {

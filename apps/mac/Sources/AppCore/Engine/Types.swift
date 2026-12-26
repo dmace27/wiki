@@ -97,6 +97,7 @@ public struct Concept: Codable, Equatable, Identifiable, Sendable {
 public struct ConceptList: Codable, Equatable, Sendable {
   public var found: Bool
   public var stale: Bool
+  public var incomplete: Bool?
   public var versionId: String?
   public var concepts: [Concept]
 }
