@@ -381,7 +381,10 @@ class PageTextView: NSTextView {
   override func insertText(_ string: Any, replacementRange: NSRange) {
     let text = (string as? NSAttributedString)?.string ?? string as? String ?? ""
     column = nil
-    super.insertText(PageText.split(text).joined(separator: "\n"), replacementRange: replacementRange)
+    // Clipboard text can use legacy CR or Unicode breaks. Normalize input
+    // here, independently of the engine's LF-based suggestion offsets.
+    let normalized = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).joined(separator: "\n")
+    super.insertText(normalized, replacementRange: replacementRange)
     settle()
   }
 
