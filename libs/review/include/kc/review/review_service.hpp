@@ -17,6 +17,8 @@
 #include <string_view>
 #include <vector>
 
+namespace kc::source_import { class RetainedFiles; }
+
 namespace kc::review {
 
 /// Stable failure categories used by the CLI's documented exit-code mapping.
@@ -343,6 +345,10 @@ class ReviewService {
   [[nodiscard]] ProposalReview review_proposal(
       const domain::ProposalId& proposal_id,
       const vault::ApplyOptions& options = {}) const;
+  /// Reuse verification only within the enclosing read operation.
+  [[nodiscard]] ProposalReview review_proposal(
+      const domain::ProposalId& proposal_id, const vault::ApplyOptions& options,
+      source_import::RetainedFiles& files) const;
 
   /// Reject pending or unused approved work without changing a vault file.
   void reject_proposal(const domain::ProposalId& proposal_id,

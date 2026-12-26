@@ -605,6 +605,13 @@ std::vector<ProposalSummary> ReviewService::list_proposals(
 
 ProposalReview ReviewService::review_proposal(
     const domain::ProposalId& proposal_id, const vault::ApplyOptions& options) const {
+  source_import::RetainedFiles files;
+  return review_proposal(proposal_id, options, files);
+}
+
+ProposalReview ReviewService::review_proposal(
+    const domain::ProposalId& proposal_id, const vault::ApplyOptions& options,
+    source_import::RetainedFiles& files) const {
   static_cast<void>(read_config(project_root_));
   try {
     storage::Database database(checked_state_path(project_root_, config_));
@@ -672,10 +679,10 @@ ProposalReview ReviewService::review_proposal(
             source_import::sha256_text(evidence.extracted_text) != citations.text(14)) {
           throw std::invalid_argument("citation page text failed integrity validation");
         }
-        source_import::verify_retained_file(project_root_ / config_.paths.sources,
+        files.verify(project_root_ / config_.paths.sources,
             project_root_ / domain::path_from_utf8(citations.text(16)), citations.text(17));
         if (!citations.is_null(11)) {
-          source_import::verify_retained_file(project_root_ / config_.paths.cache,
+          files.verify(project_root_ / config_.paths.cache,
               project_root_ / domain::path_from_utf8(citations.text(11)), citations.text(15));
         }
       } catch (const std::exception& error) {
@@ -708,7 +715,7 @@ ProposalReview ReviewService::review_proposal(
       throw ReviewError(ReviewErrorKind::state_error,
                         "proposal has no normalized citation evidence");
     }
-    result.preview = vault::PreviewService(project_root_).preview(proposal_id, options);
+    result.preview = vault::PreviewService(project_root_).preview(proposal_id, options, files);
     return result;
   } catch (const ReviewError&) {
     throw;

@@ -1,3 +1,4 @@
+#include "kc/import/integrity.hpp"
 #include "methods.hpp"
 
 #include "kc/domain/path.hpp"
@@ -57,7 +58,7 @@ Json sources_json(const review::ProposalReview& review) {
 /// Every open proposal is listed, even a broken one: the user must be able to
 /// see why it can't be added and discard it.
 Json new_article_json(const Project& project, const review::ReviewService& service,
-                      const review::ProposalSummary& summary) {
+                      const review::ProposalSummary& summary, source_import::RetainedFiles& files) {
   const auto expected_path = project.vault() / domain::path_from_utf8(summary.title + ".md");
   Json article{{"proposal_id", summary.proposal_id.value},
                {"title", summary.title},
@@ -72,7 +73,7 @@ Json new_article_json(const Project& project, const review::ReviewService& servi
   if (summary.article_id) article["article_id"] = summary.article_id->value;
   std::optional<vault::ArticlePreview> preview;
   try {
-    const auto review = service.review_proposal(summary.proposal_id);
+    const auto review = service.review_proposal(summary.proposal_id, {}, files);
     article["sources"] = sources_json(review);
     preview = review.preview;
   } catch (const std::exception& error) {
@@ -251,7 +252,8 @@ Json new_articles(const Request& request) {
   // Oldest first, like the sidebar's list in `project.status`.
   std::ranges::reverse(summaries);
   auto articles = Json::array();
-  for (const auto& summary : summaries) articles.push_back(new_article_json(project, service, summary));
+  source_import::RetainedFiles files;
+  for (const auto& summary : summaries) articles.push_back(new_article_json(project, service, summary, files));
   return {{"articles", std::move(articles)}};
 }
 

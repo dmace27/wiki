@@ -1,5 +1,6 @@
 #include "kc/domain/id.hpp"
 #include "kc/extraction/extractor.hpp"
+#include "kc/import/integrity.hpp"
 #include "kc/import/sha256.hpp"
 #include "kc/import/source_importer.hpp"
 #include "kc/review/review_service.hpp"
@@ -695,4 +696,28 @@ TEST_CASE("blank pages get no suggestion and unreadable suggestions are refused"
   CHECK(results[1].failure->kind == kc::review::ReviewErrorKind::invalid_input);
   CHECK(results[2].outcome == kc::review::BatchPageOutcome::suggestion_accepted);
   CHECK(page_state(database) == "1:failed:0 2:ocr_unreviewed:0 3:reviewed:1 4:native:0");
+}
+
+TEST_CASE("shared evidence still checks each owner, digest and file identity", "[review]") {
+  kc::test::TemporaryDirectory temporary;
+  const auto root = temporary.path();
+  const auto file = root / "scan.pdf";
+  write_file(file, "first");
+  std::filesystem::create_directory(root / "other");
+  const auto digest = kc::source_import::sha256_text("first");
+  kc::source_import::RetainedFiles files;
+  files.verify(root, file, digest);
+  files.verify(root, file, digest);
+  CHECK_THROWS_AS(files.verify(root / "other", file, digest), std::invalid_argument);
+  CHECK_THROWS_AS(files.verify(root, file, "wrong"), std::invalid_argument);
+
+  // An equal-sized replacement with the original mtime must invalidate reuse.
+  const auto modified = std::filesystem::last_write_time(file);
+  std::filesystem::rename(file, root / "original");
+  write_file(file, "other");
+  std::filesystem::last_write_time(file, modified);
+  CHECK_THROWS_AS(files.verify(root, file, digest), std::invalid_argument);
+  files.verify(root, file, kc::source_import::sha256_text("other"));
+  std::filesystem::remove(file);
+  CHECK_THROWS_AS(files.verify(root, file, digest), std::invalid_argument);
 }

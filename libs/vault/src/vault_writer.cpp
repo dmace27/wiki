@@ -623,7 +623,7 @@ void validate_portable_destination(const std::filesystem::path& destination) {
 /// revisions remain readable; their exact recorded evidence must still match.
 nlohmann::json verify_proposal_evidence(sqlite3* connection,
     const std::filesystem::path& root, const domain::ProjectConfig& config,
-    const domain::ProposalId& proposal_id) {
+    const domain::ProposalId& proposal_id, source_import::RetainedFiles& files) {
   Statement rows(connection,
       "SELECT pe.page_id, pe.evidence_revision, pe.text_sha256, pe.image_sha256, pe.source_sha256, "
       "p.evidence_revision,p.text_sha256,p.image_sha256,p.text,p.image_path,v.sha256,v.stored_path "
@@ -641,9 +641,9 @@ nlohmann::json verify_proposal_evidence(sqlite3* connection,
       throw VaultError(VaultErrorKind::validation_failed, "captured proposal evidence changed; compile and review again");
     }
     try {
-      source_import::verify_retained_file(root / config.paths.sources,
+      files.verify(root / config.paths.sources,
           root / domain::path_from_utf8(rows.text(11)), rows.text(4));
-      if (!rows.is_null(9)) source_import::verify_retained_file(root / config.paths.cache,
+      if (!rows.is_null(9)) files.verify(root / config.paths.cache,
           root / domain::path_from_utf8(rows.text(9)), rows.text(3));
     } catch (const std::exception& error) {
       throw VaultError(VaultErrorKind::validation_failed, error.what());
@@ -664,9 +664,9 @@ nlohmann::json verify_proposal_evidence(sqlite3* connection,
       throw VaultError(VaultErrorKind::validation_failed, "cited page is corrupt or has not been reviewed");
     }
     try {
-      source_import::verify_retained_file(root / config.paths.sources,
+      files.verify(root / config.paths.sources,
           root / domain::path_from_utf8(cited.text(8)), cited.text(7));
-      if (!cited.is_null(4)) source_import::verify_retained_file(root / config.paths.cache,
+      if (!cited.is_null(4)) files.verify(root / config.paths.cache,
           root / domain::path_from_utf8(cited.text(4)), cited.text(5));
     } catch (const std::exception& error) {
       throw VaultError(VaultErrorKind::validation_failed, error.what());
@@ -700,7 +700,7 @@ struct PreparedArticle {
 PreparedArticle prepare_article(sqlite3* connection,
     const std::filesystem::path& root, const domain::ProjectConfig& config,
     const domain::ProposalId& proposal_id, const ApplyOptions& options,
-    ArticlePreview& preview) {
+    ArticlePreview& preview, source_import::RetainedFiles& files) {
     auto record = load_proposal(connection, proposal_id);
     if (!domain::is_valid_id(proposal_id.value,"prp_")) {
       throw VaultError(VaultErrorKind::validation_failed,"proposal ID is not a canonical ULID");
@@ -808,7 +808,7 @@ PreparedArticle prepare_article(sqlite3* connection,
     for (const auto& [unused, source] : citation_state.pages) {
       static_cast<void>(unused);
       try {
-        source_import::verify_retained_file(root / config.paths.sources,
+        files.verify(root / config.paths.sources,
             root / source.stored_path, source.source_sha256);
         const auto retained = root / source.stored_path;
         const auto copied = vault_root / source.vault_source_path;
@@ -830,13 +830,13 @@ PreparedArticle prepare_article(sqlite3* connection,
           parent = next;
         }
         if (std::filesystem::exists(copied)) {
-          source_import::verify_retained_file(vault_root, copied, source.source_sha256);
+          files.verify(vault_root, copied, source.source_sha256);
         }
       } catch (const std::exception& error) {
         throw VaultError(VaultErrorKind::validation_failed, error.what());
       }
     }
-    const auto frozen = verify_proposal_evidence(connection, root, config, proposal_id);
+    const auto frozen = verify_proposal_evidence(connection, root, config, proposal_id, files);
     const nlohmann::json contract{{"proposal_id", proposal_id.value}, {"article_id", article_id.value},
         {"destination", domain::path_to_utf8(relative_vault_path)}, {"config", config},
         {"last_file_operation",latest_file_operation(connection,article_id)},
@@ -875,6 +875,7 @@ struct RestoreState {
 RestoreState prepare_restore(storage::Database& database, const std::filesystem::path& root,
     const domain::ProjectConfig& config, const domain::RunId& run) {
   if (!domain::is_valid_id(run.value,"run_")) throw VaultError(VaultErrorKind::validation_failed,"invalid apply run ID");
+  source_import::RetainedFiles files;
   Statement row(database.native_handle(),
       "SELECT r.article_id,r.proposal_id,a.vault_path,s.content,s.aliases,r.new_content_sha256,a.title,a.current_apply_run_id,s.vault_config "
       "FROM apply_runs r JOIN articles a ON a.article_id=r.article_id "
@@ -911,7 +912,7 @@ RestoreState prepare_restore(storage::Database& database, const std::filesystem:
   std::set<std::filesystem::path> planned;
   for (const auto& [page,source] : citations.pages) {
     static_cast<void>(page);
-    source_import::verify_retained_file(root / config.paths.sources,root / source.stored_path,source.source_sha256);
+    files.verify(root / config.paths.sources,root / source.stored_path,source.source_sha256);
     // The snapshot's exact bytes may link to a legacy or a readable copy name,
     // whichever existed when it was applied. Make sure each one it uses exists.
     const auto extension = source_copy_extension(source.original_filename, source.source_kind);
@@ -928,13 +929,13 @@ RestoreState prepare_restore(storage::Database& database, const std::filesystem:
         throw VaultError(VaultErrorKind::unsafe_write,"restore article overlaps source copy storage");
       }
       if (std::filesystem::exists(root / dest)) {
-        source_import::verify_retained_file(root / config.paths.vault,root / dest,source.source_sha256);
+        files.verify(root / config.paths.vault,root / dest,source.source_sha256);
       } else if (planned.insert(dest).second) {
         state.copies.push_back({source.stored_path,dest,source.source_sha256});
       }
     }
   }
-  const auto evidence = verify_proposal_evidence(database.native_handle(),root,config,state.proposal_id);
+  const auto evidence = verify_proposal_evidence(database.native_handle(),root,config,state.proposal_id,files);
   const nlohmann::json binding{{"restore_run",run.value},{"article",state.article_id.value},
       {"destination",domain::path_to_utf8(state.destination)}, {"config",config},
       {"current_apply_run",state.current_run},
@@ -963,10 +964,11 @@ BatchPreview pending_previews(sqlite3* connection, const std::filesystem::path& 
     while (statement.step() == SQLITE_ROW) pending.push_back({statement.text(0)});
   }
   BatchPreview batch;
+  source_import::RetainedFiles files;
   for (const auto& proposal_id : pending) {
     ArticlePreview preview{.proposal_id = proposal_id};
     try {
-      static_cast<void>(prepare_article(connection, root, config, proposal_id, {}, preview));
+      static_cast<void>(prepare_article(connection, root, config, proposal_id, {}, preview, files));
     } catch (const std::exception& error) {
       // Same treatment as PreviewService: an unrenderable proposal is shown
       // with its reason instead of hiding the rest of the batch.
@@ -1037,11 +1039,18 @@ PreviewService::PreviewService(std::filesystem::path root)
 
 ArticlePreview PreviewService::preview(const domain::ProposalId& proposal_id,
                                        const ApplyOptions& options) const {
+  source_import::RetainedFiles files;
+  return preview(proposal_id, options, files);
+}
+
+ArticlePreview PreviewService::preview(const domain::ProposalId& proposal_id,
+                                       const ApplyOptions& options,
+    source_import::RetainedFiles& files) const {
   ArticlePreview preview{.proposal_id = proposal_id};
   storage::Database database(checked_state_path(root_, config_), storage::OpenMode::read_only);
   database.execute("BEGIN;");
   try {
-    static_cast<void>(prepare_article(database.native_handle(), root_, config_, proposal_id, options, preview));
+    static_cast<void>(prepare_article(database.native_handle(), root_, config_, proposal_id, options, preview, files));
     Statement approval(database.native_handle(), "SELECT preview_sha256 FROM proposal_approvals WHERE proposal_id = ?");
     approval.bind_text(1, proposal_id.value);
     if (approval.step() == SQLITE_ROW) preview.matches_approval = approval.text(0) == preview.token;
@@ -1134,7 +1143,8 @@ void VaultWriter::approve(const domain::ProposalId &proposal_id,
                        "only a pending proposal can be approved");
     }
     ArticlePreview preview{.proposal_id = proposal_id};
-    static_cast<void>(prepare_article(database.native_handle(), project_root_, config_, proposal_id, options, preview));
+    source_import::RetainedFiles files;
+    static_cast<void>(prepare_article(database.native_handle(), project_root_, config_, proposal_id, options, preview, files));
     require_valid_preview(preview);
     if (preview_token.empty() || preview_token != preview.token) {
       throw VaultError(VaultErrorKind::validation_failed,
@@ -1240,7 +1250,8 @@ ApplyResult VaultWriter::apply(const domain::ProposalId &proposal_id,
     }
 
     ArticlePreview preview{.proposal_id = proposal_id};
-    const auto prepared = prepare_article(database.native_handle(), project_root_, config_, proposal_id, options, preview);
+    source_import::RetainedFiles evidence;
+    const auto prepared = prepare_article(database.native_handle(), project_root_, config_, proposal_id, options, preview, evidence);
     require_valid_preview(preview);
     Statement approval(database.native_handle(), "SELECT preview_sha256 FROM proposal_approvals WHERE proposal_id = ?");
     approval.bind_text(1, proposal_id.value);
