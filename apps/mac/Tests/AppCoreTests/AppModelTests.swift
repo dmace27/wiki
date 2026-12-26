@@ -36,6 +36,20 @@ import Testing
     #expect(app.note(note.noteId)?.needsYou == 0)
   }
 
+  @Test func importingTypedPDFAsHandwritingReplacesTypedPages() async throws {
+    let app = await app(.empty)
+    let file = URL(fileURLWithPath: "/x/Week 10.pdf")
+    await app.importFiles([file], handwritten: false)
+    try await settle(app) { app.jobs.running == nil }
+    let typed = try #require(app.status?.notes.first)
+    #expect(typed.pages.ready == 6)
+    await app.importFiles([file], handwritten: true)
+    try await settle(app) { app.jobs.running == nil }
+    #expect(app.status?.notes.count == 1)
+    #expect(app.note(typed.noteId)?.needsYou == 6)
+    #expect(app.note(typed.noteId)?.withoutSuggestion == 0)
+  }
+
   @Test func theSameWorkIsNeverQueuedTwiceAndJobsRunOneAtATime() async throws {
     let app = await app(step: 0.05)
     app.start(.findConcepts, for: "nt_stats")

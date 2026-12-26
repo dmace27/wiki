@@ -309,8 +309,15 @@ public final class DemoTransport: Transport, @unchecked Sendable {
     case "notes.import":
       let handwritten = params["handwritten"] as! Bool
       return ["files": (params["paths"] as! [String]).map { path -> JSON in
+        // Demo paths stand in for the live importer's file hashes.
+        if let index = notes.firstIndex(where: { $0["path"] as? String == path }) {
+          let id = notes[index]["note_id"] as! String
+          if handwritten { notes[index]["handwritten"] = true }
+          return ["path": path, "note_id": id, "already_imported": true, "looks_handwritten": handwritten]
+        }
         let id = "nt_\(UUID().uuidString.prefix(6))"
         addNote(id, URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent, handwritten: handwritten, count: 6, checked: 0, read: false)
+        notes[notes.count - 1]["path"] = path
         return ["path": path, "note_id": id, "already_imported": false, "looks_handwritten": handwritten]
       }]
     case "notes.pages":
