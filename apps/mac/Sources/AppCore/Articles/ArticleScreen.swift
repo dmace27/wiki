@@ -17,18 +17,22 @@ struct ArticleScreen: View {
   var body: some View {
     GeometryReader { space in
       HStack(spacing: 0) {
-        if let article = reader.article {
-          if let history = reader.history {
-            HistoryView(app: app, article: article, reader: reader, history: history)
-          } else {
-            reading(article)
-            if citations.selectedID != nil {
-              Edge(.vertical)
-              CitationPanel(citations: citations).frame(width: ReadingLayout.panel(in: space.size.width))
-            }
-          }
+        if let history = reader.history {
+          HistoryView(app: app, title: title, reader: reader, history: history)
         } else if let failure = reader.failure {
-          EmptyNote("Couldn't open this article", detail: failure)
+          VStack {
+            ArticleHeader(title: title) {
+              Button("Try again") { Task { await reader.load() } }.buttonStyle(.quiet)
+              Button("History") { Task { await reader.openHistory() } }.buttonStyle(.primary)
+            }
+            EmptyNote("Couldn't open this article", detail: failure)
+          }
+        } else if let article = reader.article {
+          reading(article)
+          if citations.selectedID != nil {
+            Edge(.vertical)
+            CitationPanel(citations: citations).frame(width: ReadingLayout.panel(in: space.size.width))
+          }
         }
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -44,6 +48,10 @@ struct ArticleScreen: View {
     .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
       Task { await reader.load() }
     }
+  }
+
+  private var title: String {
+    reader.article?.title ?? app.status?.articles.first { $0.articleId == articleID }?.title ?? "Article"
   }
 
   private func press(_ key: ReadingKey) -> Bool {
@@ -89,7 +97,7 @@ struct ArticleScreen: View {
 /// Earlier versions at the left, and what restoring the selected one changes.
 private struct HistoryView: View {
   let app: AppModel
-  let article: Article
+  let title: String
   let reader: ArticleReader
   let history: VersionHistory
 
@@ -112,20 +120,20 @@ private struct HistoryView: View {
       .frame(width: ReadingLayout.list)
       Edge(.vertical)
       VStack(alignment: .leading, spacing: 0) {
-        ArticleHeader(title: article.title) {
+        ArticleHeader(title: title) {
           Button("Done") { reader.closeHistory() }.buttonStyle(.quiet).help("Done (Esc)")
-          if history.selected?.current == false {
+          if history.selected?.restorable == true {
             Button("Restore this version") { Task { await reader.restore() } }
               .buttonStyle(.primary).disabled(!history.canRestore)
           }
         }
         if let failure = history.failure { ArticleMessage(text: failure, color: Theme.failed) }
         if let preview = history.preview {
-          Text("Restoring replaces the whole file, including anything you added to it.").foregroundStyle(Color.theme(Theme.muted))
+          if !preview.diff.isEmpty { RawDiffButton(diff: preview.diff) }
+          Text("Restoring replaces the whole article, including your edits, and recreates missing source copies.")
+            .foregroundStyle(Color.theme(Theme.muted))
             .padding(.horizontal, Theme.xl).padding(.bottom, Theme.sm)
           ReadingText(app: app, markdown: preview.after, before: preview.before).id(preview.runId)
-        } else if history.selected?.current == true {
-          ReadingText(app: app, markdown: article.markdown)
         } else {
           Spacer(minLength: 0)
         }

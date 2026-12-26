@@ -124,11 +124,12 @@ private struct NewArticleView: View {
           Button("Add to vault") { inbox.addSelected() }
             .buttonStyle(.primary).keyboardShortcut(.return, modifiers: .command).help("Add to vault (⌘↩)")
         } else if article.fileInTheWay {
-          Button("Check again") { Task { await inbox.load() } }.buttonStyle(.quiet)
+          Button("Check again") { Task { await inbox.load(reportFailure: true) } }.buttonStyle(.quiet)
           Button("Open that file") { app.openInObsidian(article.path) }.buttonStyle(.primary)
         }
       }
       if let before = article.before, before != article.markdown { changesLine }
+      if let failure = inbox.loadFailure { ArticleMessage(text: failure, color: Theme.failed) }
       message
       if let markdown = article.markdown {
         ReadingText(
@@ -150,6 +151,7 @@ private struct NewArticleView: View {
   private var changesLine: some View {
     HStack(spacing: Theme.xs) {
       Text("Changes to an article in your vault").foregroundStyle(Color.theme(Theme.muted)).lineLimit(1)
+      if !article.diff.isEmpty { RawDiffButton(diff: article.diff) }
       Button(inbox.marksChanges ? "Hide changes" : "Show changes") { inbox.marksChanges.toggle() }.buttonStyle(.quiet)
     }
     .padding(.horizontal, Theme.xl).padding(.bottom, Theme.xs)
@@ -187,9 +189,31 @@ struct ReadingText: View {
   var body: some View {
     ArticleText(
       markdown: markdown, comparedTo: before, selectedCitation: citations?.selectedID,
-      showsTitle: false, leading: Theme.xl,  // Both match ArticleHeader, which has the title.
+      showsTitle: false, leading: Theme.xl,
       linkExists: { app.article(titled: $0) != nil }, onCitation: { citations?.open($0) }, onLink: app.openLink
     )
       .frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+}
+
+/// The rendered comparison can hide comments, formatting and link destinations.
+/// Present the engine's exact diff verbatim, without parsing it as Markdown.
+struct RawDiffButton: View {
+  let diff: String
+  @State private var showing = false
+
+  var body: some View {
+    Button("Show raw diff") { showing = true }
+      .buttonStyle(.quiet)
+      .sheet(isPresented: $showing) {
+        VStack(alignment: .trailing) {
+          ScrollView([.horizontal, .vertical]) {
+            Text(verbatim: diff).font(.system(.body, design: .monospaced))
+              .textSelection(.enabled).fixedSize()
+          }
+          Button("Done") { showing = false }.keyboardShortcut(.cancelAction)
+        }
+        .padding().frame(width: 680, height: 460)
+      }
   }
 }

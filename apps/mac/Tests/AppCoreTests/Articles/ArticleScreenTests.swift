@@ -59,6 +59,18 @@ private func failed(_ code: String, _ message: String) -> [String: Any] { ["ok":
     return (spy, app)
   }
 
+  @Test func explicitRecheckReportsFailureWithoutDroppingTheSelection() async {
+    await start()
+    let selected = inbox.selectedID
+    spy.override("articles.new") { _ in failed("internal", "Check failed.") }
+    await inbox.load(reportFailure: true)
+    #expect(inbox.loadFailure != nil)
+    #expect(inbox.selectedID == selected)
+    spy.override("articles.new", nil)
+    await inbox.load(reportFailure: true)
+    #expect(inbox.loadFailure == nil)
+  }
+
   private func start() async {
     await app.open()
     await inbox.load()
@@ -346,6 +358,34 @@ private func failed(_ code: String, _ message: String) -> [String: Any] { ["ok":
     app.openLink("Bayes' rule")
     #expect(app.selection == .article("art_cond"), "Not in the vault yet, so nothing happens")
     #expect(app.article(titled: "Independence#Example")?.articleId == "art_ind")
+  }
+
+  @Test func missingFileClearsStaleTextAndOpensCurrentSnapshot() async throws {
+    await app.open()
+    let reader = ArticleReader(app: app, articleID: "art_cond")
+    await reader.load()
+    #expect(reader.article != nil)
+    spy.override("articles.read") { _ in failed("not_found", "Missing file.") }
+    await reader.load()
+    #expect(reader.article == nil && reader.failure != nil)
+    spy.override("articles.history") { _ in
+      ok(["revisions": [["run_id": "current", "applied_at": "2026-12-20", "current": true, "restorable": true]]])
+    }
+    spy.override("articles.restore_preview") { _ in
+      ok(["run_id": "current", "after": "Saved", "diff": "+Saved", "token": "repair"])
+    }
+    await reader.openHistory()
+    let history = try #require(reader.history)
+    #expect(history.canRestore && history.preview?.before == nil)
+    // Even identical text may require recreating a missing source copy.
+    spy.override("articles.restore_preview") { _ in
+      ok(["run_id": "current", "before": "Saved", "after": "Saved", "diff": "", "token": "copies"])
+    }
+    await history.select("current")
+    spy.override("articles.read", nil)
+    await reader.restore()
+    #expect(spy.calls("articles.restore").first?.params["token"] as? String == "copies")
+    #expect(reader.article != nil && reader.failure == nil)
   }
 
   @Test func restoreUsesThePreviewedToken() async throws {

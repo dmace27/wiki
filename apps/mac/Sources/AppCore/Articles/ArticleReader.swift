@@ -14,18 +14,27 @@ import Observation
     self.articleID = articleID
   }
 
+  @ObservationIgnored private var request = 0
+
   func load() async {
+    request += 1
+    let current = request
     do {
       let fresh = try await app.engine.article(articleID)
+      guard current == request else { return }
       if fresh != article { article = fresh }
       failure = nil
-    } catch { failure = error.localizedDescription }
+    } catch {
+      guard current == request else { return }
+      article = nil
+      failure = error.localizedDescription
+    }
   }
 
   func openHistory() async {
     let history = VersionHistory(engine: app.engine, articleID: articleID)
     self.history = history
-    await history.load()
+    await history.load(preferCurrent: failure != nil)
   }
 
   func closeHistory() { history = nil }
@@ -59,12 +68,17 @@ import Observation
   var selected: ArticleHistory.Revision? { versions.first { $0.runId == selectedID } }
   var canRestore: Bool { preview != nil && !restoring }
 
-  func load() async {
+  func load(preferCurrent: Bool = false) async {
     do {
       versions = try await engine.history(of: articleID).sorted { $0.appliedAt > $1.appliedAt }
       loaded = true
-      // The version just before this one is the likeliest reason to be here.
-      if let version = versions.first(where: { !$0.current && $0.restorable }) ?? versions.first { await select(version.runId) }
+      // Start with the latest saved copy when the file needs repair.
+      if let version = versions.first(where: { $0.current == preferCurrent && $0.restorable })
+        ?? versions.first(where: { $0.restorable }) ?? versions.first {
+        await select(version.runId)
+      } else {
+        failure = "No saved versions are available."
+      }
     } catch {
       loaded = true
       failure = error.localizedDescription
@@ -76,7 +90,6 @@ import Observation
     selectedID = id
     preview = nil
     failure = nil
-    if version.current { return }
     guard version.restorable else {
       failure = "This version wasn't kept, so it can't be shown or restored."
       return
