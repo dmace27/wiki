@@ -11,6 +11,7 @@ namespace kc::service {
 
 /// The codes the app understands; see apps/mac/ENGINE.md.
 enum class Code {
+  missing_project,
   invalid_project,
   needs_setup,
   not_found,

@@ -18,7 +18,7 @@ struct Welcome: View {
   var body: some View {
     VStack(alignment: .leading, spacing: Theme.lg) {
       Text(title).font(Theme.title).tracking(-0.5)
-      if failure.code == "invalid_project" {
+      if failure.code == "missing_project" {
         HStack(spacing: Theme.sm) {
           Image(systemName: "folder").foregroundStyle(Color.theme(Theme.muted))
           Text((folder.path as NSString).abbreviatingWithTildeInPath).lineLimit(1).truncationMode(.middle)
@@ -33,7 +33,7 @@ struct Welcome: View {
           Task { await app.switchProject(to: folder); working = false }
         }
         .buttonStyle(.primary).keyboardShortcut(.defaultAction).disabled(working)
-        if failure.code != "invalid_project" { Button("Choose another folder") { choose() }.buttonStyle(.quiet) }
+        if failure.code != "missing_project" { Button("Choose another folder") { choose() }.buttonStyle(.quiet) }
       }
     }
     .frame(maxWidth: 440, alignment: .leading)
@@ -43,14 +43,14 @@ struct Welcome: View {
 
   private var title: String {
     switch failure.code {
-    case "invalid_project": "Where should your notes and articles live?"
+    case "missing_project": "Where should your notes and articles live?"
     case "needs_setup": "This project was made by an older version"
     default: "Couldn't open your project"
     }
   }
   private var button: String {
     switch failure.code {
-    case "invalid_project": "Use this folder"
+    case "missing_project": "Use this folder"
     case "needs_setup": "Update it"
     default: "Try again"
     }

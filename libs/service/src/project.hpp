@@ -25,11 +25,11 @@ struct Project {
   [[nodiscard]] storage::Database read_state() const;
 };
 
-/// Throws `invalid_project` when the folder holds no usable project.
+/// Throws `missing_project` for absent settings and `invalid_project` for unreadable settings.
 [[nodiscard]] Project load_project(const std::filesystem::path& root);
 
 /// Throws `needs_setup` for a database older than `migrations`, and
-/// `invalid_project` for a newer or missing one.
+/// `invalid_project` for a newer one and `missing_project` for a missing one.
 void require_current_schema(const Project& project, const std::filesystem::path& migrations);
 
 /// Prepared statement that finalizes itself. Failures throw StorageError.

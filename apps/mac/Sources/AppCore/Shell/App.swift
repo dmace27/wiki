@@ -159,7 +159,7 @@ enum ProjectLocation {
     switch LaunchOptions.current.panel {
     case "settings": SettingsView(app: app)
     case "welcome":
-      Welcome(app: app, failure: EngineError(code: "invalid_project", message: "")).foregroundStyle(Color.theme(Theme.text)).font(Theme.body)
+      Welcome(app: app, failure: EngineError(code: "missing_project", message: "")).foregroundStyle(Color.theme(Theme.text)).font(Theme.body)
     case "add": AddNotesSheet(pending: PendingImport([URL(fileURLWithPath: "/demo/Probability week 10.pdf")]), add: { _ in }, cancel: {})
     case "gallery": RichTextGallery(page: LaunchOptions.current.galleryPage)
     default: MainWindow(app: app)

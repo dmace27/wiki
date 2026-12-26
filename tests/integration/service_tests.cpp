@@ -274,8 +274,8 @@ TEST_CASE("the C functions answer anything without throwing", "[service]") {
 
 TEST_CASE("projects are created, opened, and refused with clear codes", "[service]") {
   App app;
-  app.fails("project.status", nullptr, "invalid_project");
-  app.fails("project.open", {{"create", false}}, "invalid_project");
+  app.fails("project.status", nullptr, "missing_project");
+  app.fails("project.open", {{"create", false}}, "missing_project");
   CHECK_FALSE(fs::exists(app.project));
 
   const auto status = app.ok("project.open", {{"create", true}})["status"];
@@ -299,6 +299,7 @@ TEST_CASE("projects are created, opened, and refused with clear codes", "[servic
   CHECK(ask(false).at("ok") == true);
 
   write(app.project / "kc.json", "{ broken");
+  app.fails("project.open", {{"create", false}}, "invalid_project");
   app.fails("project.open", {{"create", true}}, "invalid_project");
   CHECK(read(app.project / "kc.json") == "{ broken");
 }

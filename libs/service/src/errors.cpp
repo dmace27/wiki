@@ -45,6 +45,7 @@ ServiceError storage_failure(const std::string_view failure, const std::string& 
 
 std::string_view to_string(const Code code) {
   switch (code) {
+    case Code::missing_project: return "missing_project";
     case Code::invalid_project: return "invalid_project";
     case Code::needs_setup: return "needs_setup";
     case Code::not_found: return "not_found";

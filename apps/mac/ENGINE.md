@@ -14,7 +14,7 @@ void kc_service_free(char* response);
 Request: `{"method": "...", "project": "/abs/path", "params": {...}}`.
 Response: `{"ok": true, "result": {...}}` or
 `{"ok": false, "error": {"code": "...", "message": "..."}}`. Messages are shown
-to the user, so they follow the words in DESIGN.md. Codes: `invalid_project`,
+to the user, so they follow the words in DESIGN.md. Codes: `missing_project`, `invalid_project`,
 `needs_setup`, `not_found`, `changed` (what the user saw is out of date),
 `conflict` (a file is in the way), `invalid_input`, `tool_missing`,
 `model_unavailable`, `internal`.

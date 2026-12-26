@@ -60,7 +60,14 @@ Project load_project(const std::filesystem::path& folder) {
   const auto root = std::filesystem::absolute(folder).lexically_normal();
   std::ifstream input(root / "kc.json");
   if (!input) {
-    throw ServiceError(Code::invalid_project, "There's no project in this folder.",
+    // Only a genuinely absent settings file should offer first-time setup.
+    std::error_code error;
+    const auto status = std::filesystem::symlink_status(root / "kc.json", error);
+    if (status.type() == std::filesystem::file_type::not_found) {
+      throw ServiceError(Code::missing_project, "There's no project in this folder.",
+                         domain::path_to_utf8(root));
+    }
+    throw ServiceError(Code::invalid_project, "Can't read kc.json. Check its permissions.",
                        "no readable kc.json in " + domain::path_to_utf8(root));
   }
   const auto unusable = [](const std::string& detail) {

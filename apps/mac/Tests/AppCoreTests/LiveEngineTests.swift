@@ -32,7 +32,7 @@ private let hasEngine = environment["KC_SERVICE_LIB"] != nil && environment["KC_
     do {
       _ = try await engine.status()
       Issue.record("a missing project was opened")
-    } catch let error as EngineError { #expect(error.code == "invalid_project") }
+    } catch let error as EngineError { #expect(error.code == "missing_project") }
     #expect(try await engine.open(create: true).notes.isEmpty)
     #expect(try await engine.settings().writeModel.isEmpty == false)
     #expect(try await engine.health().checks.count >= 8)
