@@ -9,6 +9,12 @@ struct PageReviewScreen: View {
   @State private var zoom = PageZoom()
   @State private var text = PageTextActions()
 
+  init(app: AppModel, noteID: String, review: NoteReview) {
+    self.app = app
+    self.noteID = noteID
+    self.review = review
+  }
+
   var body: some View {
     Group {
       if let page = review.page, let edit = review.edit {
