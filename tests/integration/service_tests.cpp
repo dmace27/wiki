@@ -556,17 +556,43 @@ TEST_CASE("jobs explain a missing model before any work", "[service]") {
   CHECK(app->job("notes.find_concepts", {{"note_id", note}})["error"]["code"] == "model_unavailable");
 }
 
+TEST_CASE("concepts remember pages skipped before review", "[service]") {
+  const auto app = App::open();
+  const auto note = app->read_scan();
+  app->ollama->answer = compile_answer;
+  static_cast<void>(app->done("notes.find_concepts", {{"note_id", note}}));
+  for (const auto number : {2U, 3U, 4U}) {
+    static_cast<void>(app->ok("notes.save_page", App::save_params(note, app->page(note, number), "Checked")));
+  }
+  CHECK(app->ok("notes.concepts", {{"note_id", note}})["incomplete"] == true);
+  static_cast<void>(app->done("notes.find_concepts", {{"note_id", note}}));
+  CHECK(app->ok("notes.concepts", {{"note_id", note}})["incomplete"] == false);
+}
+
+TEST_CASE("a saved search with failed windows still offers its concepts", "[service]") {
+  const auto app = App::open();
+  const auto note = app->write_articles();
+  const auto path = app->project / ".knowledge-compiler" / "app-concepts" / (note + ".json");
+  auto saved = json::parse(read(path));
+  saved["complete"] = false;
+  write(path, saved.dump());
+  const auto list = app->ok("notes.concepts", {{"note_id", note}});
+  CHECK(list["incomplete"] == true);
+  CHECK(list["concepts"].size() == 2U);
+}
+
 TEST_CASE("concepts are saved, refreshed, and marked stale", "[service]") {
   const auto app = App::open();
   const auto unread = app->import("Later.txt", "Some later notes.\n");
   CHECK(app->ok("notes.concepts", {{"note_id", unread}}) ==
-        json{{"found", false}, {"stale", false}, {"concepts", json::array()}});
+        json{{"found", false}, {"stale", false}, {"incomplete", false}, {"concepts", json::array()}});
   CHECK(app->job("notes.find_concepts", {{"note_id", unread}})["error"]["code"] == "invalid_input");
 
   const auto note = app->write_articles();
   auto list = app->ok("notes.concepts", {{"note_id", note}});
   CHECK(list["found"] == true);
   CHECK(list["stale"] == false);
+  CHECK(list["incomplete"] == false);
   CHECK(list["version_id"] == app->version(note));
   CHECK(list["concepts"][0]["pages"] == json{1});
   // Found as new, but an article is waiting for each by now.
