@@ -1,5 +1,6 @@
 #include "kc/domain/id.hpp"
 #include "kc/extraction/extractor.hpp"
+#include "kc/import/integrity.hpp"
 #include "kc/import/sha256.hpp"
 #include "kc/import/source_importer.hpp"
 #include "kc/review/review_service.hpp"
@@ -499,8 +500,7 @@ TEST_CASE("a refused batch page keeps newer text and does not block others", "[b
   const auto results = reviewer.submit_exported_pages(source_id, folder);
   REQUIRE(results[0].failure);
   CHECK(results[0].failure->kind == kc::review::ReviewErrorKind::invalid_input);
-  REQUIRE(results[1].failure);
-  CHECK(results[1].failure->kind == kc::review::ReviewErrorKind::invalid_state);
+  CHECK(results[1].outcome == Outcome::already_reviewed);
   CHECK(results[2].outcome == Outcome::corrected);
   CHECK(database.scalar_text("SELECT text FROM source_pages WHERE page_number = 2") == "Newer correction\n");
   CHECK(page_state(database) == "1:failed:0 2:reviewed:1 3:reviewed:1 4:native:0");
@@ -509,9 +509,17 @@ TEST_CASE("a refused batch page keeps newer text and does not block others", "[b
   write_file(folder / "page-0002.txt", "belifa baed on enidere\n");
   std::filesystem::remove(folder / "page-0003.txt");
   const auto accepted = reviewer.submit_exported_pages(source_id, folder, true);
-  CHECK(accepted[1].outcome == Outcome::failed);
-  CHECK(accepted[2].outcome == Outcome::failed);
+  CHECK(accepted[1].outcome == Outcome::already_reviewed);
+  CHECK(accepted[2].outcome == Outcome::already_reviewed);
   CHECK(database.scalar_text("SELECT text FROM source_pages WHERE page_number = 2") == "Newer correction\n");
+
+  // A blank mark can retain both the page ID and the empty draft hash.
+  const auto page = reviewer.review_extraction(source_id).pages.front();
+  static_cast<void>(reviewer.mark_page_blank(source_id, 1, page.page_id,
+                                             kc::source_import::sha256_text(page.text)));
+  write_file(folder / "page-0001.txt", "Late edit");
+  CHECK(reviewer.submit_exported_pages(source_id, folder)[0].outcome == Outcome::already_reviewed);
+  CHECK(database.scalar_text("SELECT text_status FROM source_pages WHERE page_number = 1") == "blank");
 
   // A folder never applies to another source or a newer source revision.
   const auto other_file = temporary.path() / "other.txt";
@@ -602,6 +610,7 @@ TEST_CASE("suggestions stay out of review state until their pages are accepted",
   CHECK(repeated[1].outcome == Outcome::already_reviewed);
   CHECK(repeated[2].outcome == Outcome::accepted);
   CHECK(database.scalar_text("SELECT text FROM source_pages WHERE page_number = 3") == "Bayes theorem\n");
+  std::filesystem::remove(folder / "page-0002.txt");
   CHECK(reviewer.suggest_exported_pages(source_id, folder, model)[1].outcome == Suggestion::not_needed);
 }
 
@@ -635,7 +644,9 @@ TEST_CASE("altered, stale, and competing suggestions are refused", "[batch-revie
   static_cast<void>(reviewer.correct_page_text(source_id, 2, "Newer correction\n"));
   write_file(folder / "page-0003.txt", "My own edit\n");
   const auto results = reviewer.submit_exported_pages(source_id, folder, false, {1, 2, 3});
-  for (const auto& page : results) CHECK(page.outcome == Outcome::failed);
+  CHECK(results[0].outcome == Outcome::failed);
+  CHECK(results[1].outcome == Outcome::already_reviewed);
+  CHECK(results[2].outcome == Outcome::failed);
   CHECK(page_state(database) == "1:failed:0 2:reviewed:1 3:ocr_unreviewed:0 4:native:0");
   CHECK(database.scalar_text("SELECT text FROM source_pages WHERE page_number = 2") == "Newer correction\n");
   // The edit still submits on its own, and a rerun keeps the altered file.
@@ -695,4 +706,28 @@ TEST_CASE("blank pages get no suggestion and unreadable suggestions are refused"
   CHECK(results[1].failure->kind == kc::review::ReviewErrorKind::invalid_input);
   CHECK(results[2].outcome == kc::review::BatchPageOutcome::suggestion_accepted);
   CHECK(page_state(database) == "1:failed:0 2:ocr_unreviewed:0 3:reviewed:1 4:native:0");
+}
+
+TEST_CASE("shared evidence still checks each owner, digest and file identity", "[review]") {
+  kc::test::TemporaryDirectory temporary;
+  const auto root = temporary.path();
+  const auto file = root / "scan.pdf";
+  write_file(file, "first");
+  std::filesystem::create_directory(root / "other");
+  const auto digest = kc::source_import::sha256_text("first");
+  kc::source_import::RetainedFiles files;
+  files.verify(root, file, digest);
+  files.verify(root, file, digest);
+  CHECK_THROWS_AS(files.verify(root / "other", file, digest), std::invalid_argument);
+  CHECK_THROWS_AS(files.verify(root, file, "wrong"), std::invalid_argument);
+
+  // An equal-sized replacement with the original mtime must invalidate reuse.
+  const auto modified = std::filesystem::last_write_time(file);
+  std::filesystem::rename(file, root / "original");
+  write_file(file, "other");
+  std::filesystem::last_write_time(file, modified);
+  CHECK_THROWS_AS(files.verify(root, file, digest), std::invalid_argument);
+  files.verify(root, file, kc::source_import::sha256_text("other"));
+  std::filesystem::remove(file);
+  CHECK_THROWS_AS(files.verify(root, file, digest), std::invalid_argument);
 }

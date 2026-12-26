@@ -17,6 +17,8 @@
 #include <string_view>
 #include <vector>
 
+namespace kc::source_import { class RetainedFiles; }
+
 namespace kc::review {
 
 /// Stable failure categories used by the CLI's documented exit-code mapping.
@@ -343,18 +345,26 @@ class ReviewService {
   [[nodiscard]] ProposalReview review_proposal(
       const domain::ProposalId& proposal_id,
       const vault::ApplyOptions& options = {}) const;
+  /// Reuse verification only within the enclosing read operation.
+  [[nodiscard]] ProposalReview review_proposal(
+      const domain::ProposalId& proposal_id, const vault::ApplyOptions& options,
+      source_import::RetainedFiles& files) const;
 
   /// Reject pending or unused approved work without changing a vault file.
   void reject_proposal(const domain::ProposalId& proposal_id,
                        std::optional<std::string> reason = std::nullopt) const;
 
  private:
+  [[nodiscard]] ExtractionReview review_extraction(
+      const domain::SourceId& source_id, source_import::RetainedFiles& files) const;
+
   /// Shared by corrections and blank marks: keep referenced evidence, check
   /// the caller's expectations, and store the page under a new revision.
   [[nodiscard]] PageCorrectionResult store_page_text(
       const domain::SourceId& source_id, std::uint32_t page_number, const std::string& text,
       domain::TextStatus status, const std::optional<domain::PageId>& expected_page_id,
-      const std::optional<std::string>& expected_text_sha256) const;
+      const std::optional<std::string>& expected_text_sha256, source_import::RetainedFiles& files,
+      bool pending_only = false) const;
 
   std::filesystem::path project_root_;
   domain::ProjectConfig config_;

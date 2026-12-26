@@ -3,6 +3,8 @@
 #include <nlohmann/json.hpp>
 #include <vector>
 
+namespace kc::source_import { class RetainedFiles; }
+
 namespace kc::vault {
 /// Complete inspection result. Invalid proposals expose issues without
 /// authorizing a write; absent before/after content is represented by null.
@@ -47,6 +49,10 @@ class PreviewService {
   explicit PreviewService(std::filesystem::path root);
   [[nodiscard]] ArticlePreview preview(const domain::ProposalId& proposal_id,
                                        const ApplyOptions& options = {}) const;
+  /// Reuse verification only within the enclosing read operation.
+  [[nodiscard]] ArticlePreview preview(
+      const domain::ProposalId& proposal_id, const ApplyOptions& options,
+      source_import::RetainedFiles& files) const;
   /// Preview every pending proposal in one read transaction. Batches never
   /// carry `allow_overwrite_user_file`; a collision is excluded instead.
   [[nodiscard]] BatchPreview preview_pending() const;
