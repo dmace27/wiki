@@ -3,6 +3,7 @@
 #include "kc/domain/path.hpp"
 #include "kc/domain/text.hpp"
 #include "kc/extraction/blank_page.hpp"
+#include "kc/import/integrity.hpp"
 #include "kc/import/sha256.hpp"
 #include "kc/models/page_transcription.hpp"
 
@@ -15,7 +16,7 @@
 #include <system_error>
 #include <utility>
 
-// Batch correction is a file-based front end to correct_page_text. It owns no
+// Batch correction is a file-based front end to store_page_text. It owns no
 // state: the manifest binds each file to the exact draft that was exported.
 namespace kc::review {
 namespace {
@@ -346,7 +347,8 @@ BatchExportResult ReviewService::export_pending_pages(
 std::vector<BatchPageResult> ReviewService::submit_exported_pages(
     const domain::SourceId& source_id, const std::filesystem::path& directory,
     const bool accept_unchanged, const std::vector<std::uint32_t>& accept_suggestions) const {
-  const auto review = review_extraction(source_id);
+  source_import::RetainedFiles files;
+  const auto review = review_extraction(source_id, files);
   const auto manifest = read_manifest(directory, review);
   // Check the whole list before submitting anything, so a mistyped page number
   // cannot leave the command half done.
@@ -361,26 +363,26 @@ std::vector<BatchPageResult> ReviewService::submit_exported_pages(
   for (const auto& exported : manifest.pages) {
     BatchPageResult result{.page_number = exported.page_number};
     try {
-      auto text = read_file(directory / page_file_name(exported.page_number, ".txt"));
       const auto current = std::ranges::find(review.pages, exported.page_number,
                                              &ExtractionReviewPage::page_number);
       if (current == review.pages.end()) {
         throw ReviewError(ReviewErrorKind::page_not_found, "source has no such extracted page");
       }
+      // A finished page no longer depends on any files in the export folder.
+      if (current->text_status == domain::TextStatus::reviewed ||
+          current->text_status == domain::TextStatus::blank) {
+        result.outcome = BatchPageOutcome::already_reviewed;
+        results.push_back(std::move(result));
+        continue;
+      }
+      auto text = read_file(directory / page_file_name(exported.page_number, ".txt"));
       const auto current_hash = source_import::sha256_text(current->text);
-      const auto file_hash = source_import::sha256_text(text);
       const bool draft_is_current = current_hash == exported.draft_text_sha256;
       const bool unedited = is_unedited(text, exported, current->text);
       const bool use_suggestion =
           std::ranges::find(accept_suggestions, exported.page_number) != accept_suggestions.end();
 
-      // Check this before staleness: after a partial run, the stored text is
-      // this file's text (or its suggestion) and no longer matches the
-      // exported draft hash.
-      if (current->text_status == domain::TextStatus::reviewed &&
-          (file_hash == current_hash || (unedited && exported.suggestion_sha256 == current_hash))) {
-        result.outcome = BatchPageOutcome::already_reviewed;
-      } else if (use_suggestion) {
+      if (use_suggestion) {
         // Two candidate texts and one page: let the reviewer pick, never guess.
         if (!unedited) {
           throw ReviewError(ReviewErrorKind::invalid_input,
@@ -402,8 +404,9 @@ std::vector<BatchPageResult> ReviewService::submit_exported_pages(
                             "accept; if the page has writing, type it into " +
                                 page_file_name(exported.page_number, ".txt"));
         }
-        result.correction = correct_page_text(source_id, exported.page_number, std::move(suggestion),
-                                              exported.page_id, exported.draft_text_sha256);
+        result.correction = store_page_text(source_id, exported.page_number, suggestion,
+                                            domain::TextStatus::reviewed, exported.page_id,
+                                            exported.draft_text_sha256, files, true);
         result.outcome = BatchPageOutcome::suggestion_accepted;
       } else if (unedited && (!accept_unchanged || without_editor_changes(text).empty())) {
         // A blank draft is a failed page, so there is no text to accept.
@@ -413,8 +416,9 @@ std::vector<BatchPageResult> ReviewService::submit_exported_pages(
         if (unedited && draft_is_current) text = current->text;
         // The exported identity and hash are rechecked under the write lock, so
         // a stale draft cannot replace newer text.
-        result.correction = correct_page_text(source_id, exported.page_number, std::move(text),
-                                              exported.page_id, exported.draft_text_sha256);
+        result.correction = store_page_text(source_id, exported.page_number, text,
+                                            domain::TextStatus::reviewed, exported.page_id,
+                                            exported.draft_text_sha256, files, true);
         result.outcome = unedited ? BatchPageOutcome::accepted : BatchPageOutcome::corrected;
       }
     } catch (const ReviewError& error) {
@@ -468,9 +472,11 @@ std::vector<PageSuggestionResult> ReviewService::suggest_exported_pages(
       if (page == review.pages.end()) {
         throw ReviewError(ReviewErrorKind::page_not_found, "source has no such extracted page");
       }
-      const auto draft = read_file(directory / page_file_name(exported.page_number, ".txt"));
-      if (page->text_status == domain::TextStatus::reviewed ||
-          !is_unedited(draft, exported, page->text)) {
+      const bool checked = page->text_status == domain::TextStatus::reviewed ||
+                           page->text_status == domain::TextStatus::blank;
+      const auto draft = checked ? std::string{} :
+          read_file(directory / page_file_name(exported.page_number, ".txt"));
+      if (checked || !is_unedited(draft, exported, page->text)) {
         result.outcome = SuggestionOutcome::not_needed;
       } else if (exported.suggestion_sha256 && std::filesystem::exists(path)) {
         // Keep it even if its text changed: the reviewer may be working in it.

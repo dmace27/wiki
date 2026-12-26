@@ -355,12 +355,16 @@ class ReviewService {
                        std::optional<std::string> reason = std::nullopt) const;
 
  private:
+  [[nodiscard]] ExtractionReview review_extraction(
+      const domain::SourceId& source_id, source_import::RetainedFiles& files) const;
+
   /// Shared by corrections and blank marks: keep referenced evidence, check
   /// the caller's expectations, and store the page under a new revision.
   [[nodiscard]] PageCorrectionResult store_page_text(
       const domain::SourceId& source_id, std::uint32_t page_number, const std::string& text,
       domain::TextStatus status, const std::optional<domain::PageId>& expected_page_id,
-      const std::optional<std::string>& expected_text_sha256) const;
+      const std::optional<std::string>& expected_text_sha256, source_import::RetainedFiles& files,
+      bool pending_only = false) const;
 
   std::filesystem::path project_root_;
   domain::ProjectConfig config_;

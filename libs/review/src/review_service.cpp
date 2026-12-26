@@ -393,12 +393,18 @@ ReviewService::ReviewService(std::filesystem::path project_root)
 
 ExtractionReview ReviewService::review_extraction(
     const domain::SourceId& source_id) const {
+  source_import::RetainedFiles files;
+  return review_extraction(source_id, files);
+}
+
+ExtractionReview ReviewService::review_extraction(
+    const domain::SourceId& source_id, source_import::RetainedFiles& files) const {
   static_cast<void>(read_config(project_root_));
   try {
     storage::Database database(checked_state_path(project_root_, config_));
     const auto source = find_latest_source(database.native_handle(), source_id);
     try {
-      source_import::verify_retained_file(project_root_ / config_.paths.sources,
+      files.verify(project_root_ / config_.paths.sources,
           project_root_ / source.stored_path, source.sha256);
     } catch (const std::exception& error) {
       throw ReviewError(ReviewErrorKind::invalid_state, error.what());
@@ -437,7 +443,7 @@ ExtractionReview ReviewService::review_extraction(
           throw std::invalid_argument("review page has invalid encoding or text SHA-256");
         }
         if (page.image_path) {
-          source_import::verify_retained_file(project_root_ / config_.paths.cache,
+          files.verify(project_root_ / config_.paths.cache,
               project_root_ / *page.image_path, statement.text(6));
         }
       } catch (const std::exception& error) {
@@ -468,23 +474,26 @@ PageCorrectionResult ReviewService::correct_page_text(
     throw ReviewError(ReviewErrorKind::invalid_input,
                       "page number must be at least 1");
   }
-  validate_correction_text(corrected_text);
+  source_import::RetainedFiles files;
   return store_page_text(source_id, page_number, corrected_text, domain::TextStatus::reviewed,
-                         expected_page_id, expected_text_sha256);
+                         expected_page_id, expected_text_sha256, files);
 }
 
 PageCorrectionResult ReviewService::mark_page_blank(
     const domain::SourceId& source_id, const std::uint32_t page_number,
     const domain::PageId& expected_page_id, const std::string& expected_text_sha256) const {
+  source_import::RetainedFiles files;
   return store_page_text(source_id, page_number, "", domain::TextStatus::blank, expected_page_id,
-                         expected_text_sha256);
+                         expected_text_sha256, files);
 }
 
 PageCorrectionResult ReviewService::store_page_text(
     const domain::SourceId& source_id, const std::uint32_t page_number,
     const std::string& text, const domain::TextStatus status,
     const std::optional<domain::PageId>& expected_page_id,
-    const std::optional<std::string>& expected_text_sha256) const {
+    const std::optional<std::string>& expected_text_sha256, source_import::RetainedFiles& files,
+    const bool pending_only) const {
+  if (status == domain::TextStatus::reviewed) validate_correction_text(text);
   validate_expected_hash(expected_text_sha256);
 
   static_cast<void>(read_config(project_root_));
@@ -493,7 +502,7 @@ PageCorrectionResult ReviewService::store_page_text(
     Transaction transaction(database);
     const auto source = find_latest_source(database.native_handle(), source_id);
     try {
-      source_import::verify_retained_file(project_root_ / config_.paths.sources,
+      files.verify(project_root_ / config_.paths.sources,
           project_root_ / source.stored_path, source.sha256);
     } catch (const std::exception& error) {
       throw ReviewError(ReviewErrorKind::invalid_state, error.what());
@@ -510,6 +519,10 @@ PageCorrectionResult ReviewService::store_page_text(
                             std::to_string(page_number));
     }
     const domain::PageId page_id{page.text(0)};
+    // A concurrent review can accept the draft without changing its hash or ID.
+    if (pending_only && (page.text(2) == "reviewed" || page.text(2) == "blank")) {
+      throw ReviewError(ReviewErrorKind::invalid_state, "page was checked during batch review");
+    }
     if ((expected_page_id && *expected_page_id != page_id) ||
         (expected_text_sha256 && *expected_text_sha256 != page.text(1))) {
       throw ReviewError(ReviewErrorKind::invalid_state, "page changed during review; inspect it again");
@@ -844,7 +857,8 @@ PageCorrectionResult ReviewService::accept_page_text(
   validate_expected_hash(expected_text_sha256);
   // Accept only the current text actually inspected. The expected page ID/hash
   // passed to correction prevents a concurrent correction from being accepted.
-  const auto review = review_extraction(source_id);
+  source_import::RetainedFiles files;
+  const auto review = review_extraction(source_id, files);
   const auto page = std::ranges::find_if(review.pages, [&](const auto& item) { return item.page_number == page_number; });
   if (page == review.pages.end()) throw ReviewError(ReviewErrorKind::page_not_found, "page not found");
   if (page->text_status == domain::TextStatus::failed) {
@@ -859,7 +873,8 @@ PageCorrectionResult ReviewService::accept_page_text(
   if (expected_text_sha256 && *expected_text_sha256 != inspected_hash) {
     throw ReviewError(ReviewErrorKind::invalid_state, "page changed during review; inspect it again");
   }
-  return correct_page_text(source_id, page_number, page->text, page->page_id, inspected_hash);
+  return store_page_text(source_id, page_number, page->text, domain::TextStatus::reviewed,
+                         page->page_id, inspected_hash, files);
 }
 
 void ReviewService::revoke_approval(const domain::ProposalId& proposal_id) const {
