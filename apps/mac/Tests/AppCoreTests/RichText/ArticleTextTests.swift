@@ -7,6 +7,15 @@ import Testing
     RichText.plainText(ArticleComposer.compose(markdown, comparedTo: before, showsTitle: showsTitle).text)
   }
 
+  @Test func comparisonsExposeHiddenTitlesAndIdenticallyLabelledLinks() {
+    let old = "# Original\n\n[Notes](old.pdf)"
+    let new = "# Revised\n\n[Notes](new.pdf)"
+    let comparison = shown(new, before: old, showsTitle: false)
+    for value in ["Original", "Revised", "old.pdf", "new.pdf"] {
+      #expect(comparison.contains(value))
+    }
+  }
+
   @Test func revealsChangesOutsideTheWords() {
     for (before, after) in [("- [ ] Read", "- [x] Read"), ("## Read\n\nBody", "### Read\n\nBody"), ("1. Read", "2. Read")] {
       let diff = ArticleDiff(from: MarkdownDocument(before).blocks, to: MarkdownDocument(after).blocks)

@@ -51,8 +51,10 @@ struct ArticleComposer {
 
   /// - Parameter before: an earlier version, to show what changed since.
   static func compose(_ markdown: String, comparedTo before: String? = nil, showsTitle: Bool = true) -> ComposedArticle {
-    let document = MarkdownDocument(markdown, showsTitle: showsTitle)
-    let old = before.map { MarkdownDocument($0, showsTitle: showsTitle) }
+    // The header only shows one title. A comparison needs both.
+    let includeTitle = showsTitle || before != nil
+    let document = MarkdownDocument(markdown, showsTitle: includeTitle)
+    let old = before.map { MarkdownDocument($0, showsTitle: includeTitle) }
     var composer = ArticleComposer(document, old: old)
     if let old {
       var parts = ArticleDiff(from: old.blocks, to: document.blocks).parts
@@ -60,6 +62,16 @@ struct ArticleComposer {
         let previous = old.hiddenSource.map { Block(kind: .code($0)) }
         let current = document.hiddenSource.map { Block(kind: .code($0)) }
         parts += ArticleDiff(from: previous, to: current).parts.filter(\.isChanged)
+      }
+      // Identical labels can point somewhere else, including local paths
+      // discarded by the inline parser. Keep those destinations inspectable.
+      if let before {
+        func linkLines(_ source: String) -> [Block] {
+          source.components(separatedBy: "\n")
+            .filter { $0.contains("](") || $0.contains("[[") }
+            .map { Block(kind: .code($0)) }
+        }
+        parts += ArticleDiff(from: linkLines(before), to: linkLines(markdown)).parts.filter(\.isChanged)
       }
       composer.append(parts)
     } else {

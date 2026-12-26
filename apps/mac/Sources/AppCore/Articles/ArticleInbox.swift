@@ -93,7 +93,7 @@ import Observation
   // MARK: Loading
 
   /// Ask the engine what is waiting. Safe to call at any time.
-  func load() async {
+  func load(reportFailure: Bool = false) async {
     guard let app else { return }
     if engine !== app.engine { startOver(with: app.engine) }
     let asked = engine
@@ -102,8 +102,8 @@ import Observation
       if asked === engine { merge(fresh) }
     } catch {
       guard asked === engine else { return }
-      // Keep what is on screen; only an empty screen needs an explanation.
-      if articles.isEmpty { loadFailure = error.localizedDescription }
+      // Background refreshes stay quiet while the existing list is usable.
+      if reportFailure || articles.isEmpty { loadFailure = error.localizedDescription }
       loaded = true
     }
   }

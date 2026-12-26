@@ -179,6 +179,10 @@ ServiceError restore_failure(const vault::VaultError& error) {
   if (detail.find("legacy apply") != std::string::npos) {
     return {Code::invalid_input, "This version is too old to be brought back.", detail};
   }
+  if (detail.find("current article encoding") != std::string::npos) {
+    return {Code::conflict, "Move the unreadable article outside the vault to keep a backup, then select "
+                            "this version again.", detail};
+  }
   if (error.kind() == vault::VaultErrorKind::validation_failed) {
     return {Code::conflict, "This version can't be brought back, because its source files or the project "
                             "settings changed since.", detail};
@@ -227,7 +231,7 @@ constexpr std::array issue_texts{
     IssueText{"source_copy_missing", "The notes this article links to are missing from the vault.",
               restore_fix},
     IssueText{"source_copy_changed", "The copy of your notes that this article links to was changed.",
-              "Delete that copy. Then copy your own notes out of the article and bring back its latest version."},
+              "Move the changed copy outside the vault, save your edits, then restore the current version from History."},
 };
 
 Json issue_json(const vault::VaultIssue& issue) {
@@ -309,6 +313,10 @@ Json read_article(const Request& request) {
   if (!markdown) {
     throw ServiceError(Code::not_found,
                        "This article's file isn't in the vault anymore. Bring it back from its history.");
+  }
+  if (!domain::is_valid_source_text(*markdown)) {
+    throw ServiceError(Code::invalid_input, "This article isn't readable as UTF-8. Move it outside the vault "
+                                           "to keep a backup, then restore a saved version from History.");
   }
   auto database = project.read_state();
   Statement row(database, "SELECT title, updated_at FROM articles WHERE article_id = ?", {id});
