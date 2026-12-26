@@ -500,7 +500,8 @@ TEST_CASE("a refused batch page keeps newer text and does not block others", "[b
   const auto results = reviewer.submit_exported_pages(source_id, folder);
   REQUIRE(results[0].failure);
   CHECK(results[0].failure->kind == kc::review::ReviewErrorKind::invalid_input);
-  CHECK(results[1].outcome == Outcome::already_reviewed);
+  REQUIRE(results[1].failure);
+  CHECK(results[1].failure->kind == kc::review::ReviewErrorKind::invalid_state);
   CHECK(results[2].outcome == Outcome::corrected);
   CHECK(database.scalar_text("SELECT text FROM source_pages WHERE page_number = 2") == "Newer correction\n");
   CHECK(page_state(database) == "1:failed:0 2:reviewed:1 3:reviewed:1 4:native:0");
@@ -509,8 +510,8 @@ TEST_CASE("a refused batch page keeps newer text and does not block others", "[b
   write_file(folder / "page-0002.txt", "belifa baed on enidere\n");
   std::filesystem::remove(folder / "page-0003.txt");
   const auto accepted = reviewer.submit_exported_pages(source_id, folder, true);
-  CHECK(accepted[1].outcome == Outcome::already_reviewed);
-  CHECK(accepted[2].outcome == Outcome::already_reviewed);
+  CHECK(accepted[1].outcome == Outcome::failed);
+  CHECK(accepted[2].outcome == Outcome::failed);
   CHECK(database.scalar_text("SELECT text FROM source_pages WHERE page_number = 2") == "Newer correction\n");
 
   // A blank mark can retain both the page ID and the empty draft hash.
