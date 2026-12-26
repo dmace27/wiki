@@ -15,6 +15,13 @@ public struct Job: Identifiable, Equatable, Sendable {
   public var total: Int?
   public var fraction: Double? { total.flatMap { $0 > 0 ? Double(done) / Double($0) : nil } }
 
+  var stopMessage: String {
+    if case .read(retryFailed: false) = kind {
+      return "Stopping before reading finishes discards this reading. You can start again later."
+    }
+    return "Saved work is kept. You can start again later."
+  }
+
   /// What is happening, in the user's words: "Reading page 4 of 58".
   public var headline: String {
     let step = total.map { min(done + 1, $0) }
@@ -59,7 +66,7 @@ private func zip<A, B>(_ a: A?, _ b: B?) -> (A, B)? { if let a, let b { (a, b) }
     runNext()
   }
 
-  /// Stop this note's running and waiting work. What was finished stays saved.
+  /// Stop this note's running and waiting work.
   public func stop(_ noteID: String) {
     waiting.removeAll { $0.noteID == noteID }
     if running?.noteID == noteID { task?.cancel() }
@@ -83,6 +90,7 @@ private func zip<A, B>(_ a: A?, _ b: B?) -> (A, B)? { if let a, let b { (a, b) }
     running = job
     task = Task {
       var problem: String?
+      var failedItems: [String] = []
       await prepare(job)
       if !Task.isCancelled {
         do {
@@ -91,12 +99,23 @@ private func zip<A, B>(_ a: A?, _ b: B?) -> (A, B)? { if let a, let b { (a, b) }
             case .progress:
               running?.done = event.done ?? running?.done ?? 0
               running?.total = event.total
-            case .item: onItem(job, event)
-            case .error: problem = event.error?.message
+            case .item:
+              if event.outcome == "failed" {
+                let name = event.title ?? event.pageNumber.map { "Page \($0)" } ?? "Item"
+                failedItems.append("\(name): \(event.error?.message ?? "Failed")")
+              } else {
+                onItem(job, event)
+              }
+            case .error: problem = event.error?.message ?? "The job failed."
             case .done: break
             }
           }
         } catch { problem = error.localizedDescription }
+      }
+      // A successful stream can still contain failed pages or articles.
+      if !failedItems.isEmpty {
+        if let problem { failedItems.append(problem) }
+        problem = failedItems.joined(separator: "\n")
       }
       let cancelled = Task.isCancelled
       if let problem, !cancelled { failures[job.noteID] = problem }

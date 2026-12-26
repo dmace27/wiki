@@ -3,8 +3,8 @@ import Testing
 @testable import AppCore
 
 @MainActor @Suite struct AppModelTests {
-  private func app(_ size: DemoTransport.Size = .normal, step: Double = 0) async -> AppModel {
-    let model = AppModel(project: URL(fileURLWithPath: "/demo"), isDemo: true) { DemoTransport(size, step: step) }
+  private func app(_ size: DemoTransport.Size = .normal, step: Double = 0, failingItem: Int? = nil) async -> AppModel {
+    let model = AppModel(project: URL(fileURLWithPath: "/demo"), isDemo: true) { DemoTransport(size, step: step, failingItem: failingItem) }
     await model.open()
     return model
   }
@@ -65,6 +65,37 @@ import Testing
     app.start(.findConcepts, for: "nt_stats")
     try await settle(app) { app.jobs.running == nil }
     #expect(app.jobs.failures["nt_stats"] == "Ollama isn't running.")
+  }
+
+  @Test func partialTranscriptionNamesFailedPage() async throws {
+    let app = await app(failingItem: 2)
+    app.start(.read(retryFailed: false), for: "nt_new")
+    try await settle(app) { app.jobs.running == nil }
+    #expect(app.note("nt_new")?.withoutSuggestion == 1)
+    #expect(app.jobs.failures["nt_new"] == "Page 2: Model request failed.")
+  }
+
+  @Test func failedArticleDoesNotReportSuccess() async throws {
+    let app = await app(failingItem: 1)
+    var succeeded: Bool?
+    app.jobs.onFinish = { _, success in succeeded = success }
+    app.start(.write(titles: ["Variance"], version: "demo"), for: "nt_stats")
+    try await settle(app) { app.jobs.running == nil }
+    #expect(succeeded == false)
+    #expect(app.jobs.failures["nt_stats"] == "Variance: Model request failed.")
+  }
+
+  @Test func stopDuringCompletionPreventsTranscription() async throws {
+    let app = await app()
+    let finish = app.jobs.onFinish
+    app.jobs.onFinish = { job, success in
+      app.jobs.stop(job.noteID)
+      await finish(job, success)
+    }
+    app.start(.read(retryFailed: false), for: "nt_new")
+    try await settle(app) { app.jobs.running == nil }
+    #expect(app.note("nt_new")?.withoutSuggestion == 6)
+    app.jobs.onFinish = finish
   }
 
   @Test func arrowKeysWalkTheSidebarAndStopAtItsEnds() {

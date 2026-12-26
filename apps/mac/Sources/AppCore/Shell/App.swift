@@ -104,7 +104,7 @@ public struct KnowledgeCompilerApp: App {
     guard let job = app.jobs.running, !app.isDemo else { return .terminateNow }
     let alert = NSAlert()
     alert.messageText = "Stop working on \(job.noteName)?"
-    alert.informativeText = "Finished work is kept, and you can start again later."
+    alert.informativeText = job.stopMessage
     alert.addButton(withTitle: "Keep working")
     alert.addButton(withTitle: "Quit")
     guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }

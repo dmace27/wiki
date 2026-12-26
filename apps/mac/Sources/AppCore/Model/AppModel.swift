@@ -144,7 +144,7 @@ public struct Toast: Equatable, Identifiable {
 
   private func finished(_ job: Job, succeeded: Bool) async {
     await refresh()
-    guard succeeded, let note = note(job.noteID) else { return }
+    guard !Task.isCancelled, succeeded, let note = note(job.noteID) else { return }
     // Reading handwriting leaves rough text. Go straight on to the better
     // transcription, so the user returns to pages that are ready to check.
     if case .read = job.kind, note.handwritten, note.withoutSuggestion > 0 {
