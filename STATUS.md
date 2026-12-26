@@ -1,4 +1,38 @@
-# Knowledge Compiler: status and what's left
+# Knowledge Compiler status
+
+## December 26, 2026 · Mac app
+
+The native app covers import, page review, concept discovery, article approval,
+and vault publication. See [the Mac verification notes](apps/mac/NEXT.md) for
+the review fixes, limitations, and remaining manual checks.
+
+The release engine and worker processed an invented two-page PDF in 83.4 seconds
+through the Swift workflow test. Reading and transcription took 60.5 seconds,
+concept discovery 4.8 seconds, and writing 17.3 seconds. The local models were
+`qwen3.8:27b` and `gemma3:12b`. The test published a cited Conditional Probability
+article, read it back, checked history and search, and found no vault issues.
+
+With the 121 MB PDF from the original review, the release service loaded nine
+proposals in 0.52 seconds and added one in 1.90 seconds. This run used a simulated
+40-page extraction and model responses with real file verification and vault
+writes. The original proposals were unavailable, so the two runs differ in
+citation content. The measured times exclude extraction and generation.
+
+Verification ran one job at a time. The development suite passed 291 tests
+before the final batch-review change. Its 27 affected tests passed afterwards.
+The complete sanitizer suite passed 292 tests. Swift Testing reported 115
+tests with optional suites gated by environment variables. The real-model
+workflow and both packaged-engine tests passed separately, including reopening
+the published article and its history.
+
+After a 60-page large-demo tour, the release app used 138 MB and averaged
+0.3% CPU over ten idle seconds. The demo uses 1275 × 1650 images. The earlier
+300 dpi stress run used different images.
+
+## Historical CLI report from December 21
+
+The following describes the older CLI baseline. Its priorities and references
+to the previous interface predate the native Mac app.
 
 Tested December 21, 2026 at revision `e1ae4cb` on an Apple M5 Pro with 48 GB
 of RAM, macOS 27.2.1, Apple Clang 21.0.0 (`clang-2100.4.1.1`), Ollama 0.33.2,
@@ -6,7 +40,7 @@ of RAM, macOS 27.2.1, Apple Clang 21.0.0 (`clang-2100.4.1.1`), Ollama 0.33.2,
 build, and model run ran on its own, as `AGENTS.md` requires. This report
 replaces the earlier ones from the same day. Older reports are in Git history.
 
-## Bottom line
+### December 21 findings
 
 **Everything works from start to finish, and the four P0 problems from the
 last report are fixed.** I checked them with a real run:
