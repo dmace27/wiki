@@ -89,6 +89,15 @@ import Testing
     #expect(app.jobs.failures["nt_new"] == "Page 2: Model request failed.")
   }
 
+  @Test func partialArticleNotificationCountsOnlySavedResults() async throws {
+    let app = await app(failingItem: 1)
+    var summary = ""
+    app.jobs.onFinish = { job, _ in summary = job.failureSummary }
+    app.start(.write(titles: ["Variance", "Mean"], version: "demo"), for: "nt_stats")
+    try await settle(app) { app.jobs.running == nil }
+    #expect(summary == "Saved 1 article. Open the note to see what failed.")
+  }
+
   @Test func failedArticleDoesNotReportSuccess() async throws {
     let app = await app(failingItem: 1)
     var succeeded: Bool?

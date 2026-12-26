@@ -158,7 +158,7 @@ public struct Toast: Equatable, Identifiable {
     guard !Task.isCancelled, let note = note(job.noteID) else { return }
     guard succeeded else {
       if !isDemo, NSApp?.isActive == false {
-        Notifier.tell("Work on \(note.name) needs attention", "Open the note to see what failed and what was saved.")
+        Notifier.tell("Work on \(note.name) needs attention", job.failureSummary)
       }
       return
     }

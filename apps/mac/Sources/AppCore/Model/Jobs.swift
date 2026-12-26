@@ -11,6 +11,17 @@ public struct Job: Identifiable, Equatable, Sendable {
   public let kind: Kind
   public let noteID: String
   public let noteName: String
+  /// Progress includes skips and failures. Count actual output separately.
+  var savedItems = 0
+  var failureSummary: String {
+    guard savedItems > 0 else { return "Open the note to see what failed." }
+    let unit: String
+    switch kind {
+    case .write: unit = savedItems == 1 ? "article" : "articles"
+    default: unit = savedItems == 1 ? "transcription" : "transcriptions"
+    }
+    return "Saved \(savedItems) \(unit). Open the note to see what failed."
+  }
   public var done = 0
   public var total: Int?
   public var fraction: Double? { total.flatMap { $0 > 0 ? Double(done) / Double($0) : nil } }
@@ -104,6 +115,9 @@ private func zip<A, B>(_ a: A?, _ b: B?) -> (A, B)? { if let a, let b { (a, b) }
                 let name = event.title ?? event.pageNumber.map { "Page \($0)" } ?? "Item"
                 failedItems.append("\(name): \(event.error?.message ?? "Failed")")
               } else {
+                if event.outcome == "proposed" || event.outcome == "suggested" {
+                  running?.savedItems += 1
+                }
                 onItem(job, event)
               }
             case .error: problem = event.error?.message ?? "The job failed."
@@ -119,7 +133,7 @@ private func zip<A, B>(_ a: A?, _ b: B?) -> (A, B)? { if let a, let b { (a, b) }
       }
       let cancelled = Task.isCancelled
       if let problem, !cancelled { failures[job.noteID] = problem }
-      await onFinish(job, problem == nil && !cancelled)
+      await onFinish(running ?? job, problem == nil && !cancelled)
       running = nil
       runNext()
     }
