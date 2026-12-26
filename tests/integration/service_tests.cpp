@@ -778,6 +778,34 @@ TEST_CASE("articles can be read, searched, and brought back", "[service]") {
   app->fails("articles.restore_preview", {{"run_id", "run_nope"}}, "not_found");
 }
 
+TEST_CASE("the only saved version can repair a missing or modified article", "[service]") {
+  const auto app = App::open();
+  static_cast<void>(app->write_articles());
+  const auto proposal = app->new_articles()[0];
+  const auto id = app->add(proposal, proposal["token"])["article_id"];
+  const fs::path path = proposal["path"].get<std::string>();
+  const auto original = read(path);
+  SECTION("missing") {
+    fs::remove(path);
+    app->fails("articles.read", {{"article_id", id}}, "not_found");
+  }
+  SECTION("edited") { write(path, original + "\nPersonal notes\n"); }
+  SECTION("invalid encoding") {
+    write(path, std::string(1, static_cast<char>(0xff)));
+    app->fails("articles.read", {{"article_id", id}}, "invalid_input");
+    fs::rename(path, app->scratch.path() / "unreadable-backup");
+  }
+  const auto history = app->ok("articles.history", {{"article_id", id}})["revisions"];
+  REQUIRE(history.size() == 1U);
+  REQUIRE(history[0]["current"] == true);
+  REQUIRE(history[0]["restorable"] == true);
+  const auto run = history[0]["run_id"];
+  const auto preview = app->ok("articles.restore_preview", {{"run_id", run}});
+  CHECK(preview["after"] == original);
+  CHECK(app->ok("articles.restore", {{"run_id", run}, {"token", preview["token"]}}) == json::object());
+  CHECK(read(path) == original);
+}
+
 TEST_CASE("the vault check speaks plainly", "[service]") {
   const auto app = App::open();
   static_cast<void>(app->write_articles());

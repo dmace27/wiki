@@ -44,7 +44,7 @@ All image and file paths in responses are absolute.
 | `notes.import` | `paths`, `handwritten` | `{files:[{path, note_id, already_imported, looks_handwritten, error}]}` |
 | `notes.pages` | `note_id` | `{note_id, version_id, name, pages:[Page]}` |
 | `notes.save_page` | `note_id, page_number, page_id, expected_text_sha256, text` | `{page: Page}`. Marks it checked, or `blank` if the text is empty. `changed` if the page moved on |
-| `notes.concepts` | `note_id` | `{found, stale, version_id?, concepts:[Concept]}`, the saved result of the last find |
+| `notes.concepts` | `note_id` | `{found, stale, incomplete, version_id?, concepts:[Concept]}`, the saved result of the last find |
 | `page.show` | `page_id` | `{page_id, note_id, note_name, page_number, image_path, text}`; also works for older revisions, for citations |
 | `articles.new` | | `{articles:[NewArticle]}`, pending and approved |
 | `articles.add` | `items:[{proposal_id, token}]` | `{results:[{proposal_id, added, article_id, error}]}`. Approves that exact token, then applies. One failure doesn't stop the rest |
@@ -68,6 +68,9 @@ All image and file paths in responses are absolute.
 
 `notes.suggest` manages its own review folder inside the project's cache, reusing a
 folder the CLI exported when it still matches. Pages already suggested are kept.
+
+`incomplete` means discovery skipped pending pages or failed to search a window.
+Run discovery again after checking pages to refresh the list.
 
 `notes.write` uses the pages in the saved concept list. A title that isn't in the list
 is one the user typed: it must match usable page text. The note name alone is insufficient.

@@ -205,12 +205,12 @@ struct IssueText {
 // Bringing a version back replaces the whole file, so say so wherever the
 // user may have notes of their own in it. (The old file stays in the backups.)
 constexpr std::string_view restore_fix =
-    "Copy your own notes out of the file, then bring back an earlier version. It replaces the whole file.";
+    "Save your edits elsewhere, then restore a saved version from History. It replaces the whole file.";
 constexpr std::string_view reindex_fix = "Click Rebuild search.";
 
 constexpr std::array issue_texts{
     IssueText{"article_missing", "The file isn't in the vault anymore, or several files claim to be this article.",
-              "Put the file back, or bring back an earlier version."},
+              "Put the file back, or restore a saved version from History."},
     IssueText{"article_unsafe", "This isn't a normal file inside the vault, so the app leaves it alone.",
               "Replace it with the Markdown file itself."},
     IssueText{"article_unreadable", "The file can't be read as text.", "Save it again as UTF-8."},
