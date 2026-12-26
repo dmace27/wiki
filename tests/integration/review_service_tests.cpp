@@ -518,7 +518,7 @@ TEST_CASE("a refused batch page keeps newer text and does not block others", "[b
   static_cast<void>(reviewer.mark_page_blank(source_id, 1, page.page_id,
                                              kc::source_import::sha256_text(page.text)));
   write_file(folder / "page-0001.txt", "Late edit");
-  CHECK(reviewer.submit_exported_pages(source_id, folder)[0].outcome == Outcome::already_reviewed);
+  CHECK(reviewer.submit_exported_pages(source_id, folder)[0].outcome == Outcome::failed);
   CHECK(database.scalar_text("SELECT text_status FROM source_pages WHERE page_number = 1") == "blank");
 
   // A folder never applies to another source or a newer source revision.
@@ -644,9 +644,7 @@ TEST_CASE("altered, stale, and competing suggestions are refused", "[batch-revie
   static_cast<void>(reviewer.correct_page_text(source_id, 2, "Newer correction\n"));
   write_file(folder / "page-0003.txt", "My own edit\n");
   const auto results = reviewer.submit_exported_pages(source_id, folder, false, {1, 2, 3});
-  CHECK(results[0].outcome == Outcome::failed);
-  CHECK(results[1].outcome == Outcome::already_reviewed);
-  CHECK(results[2].outcome == Outcome::failed);
+  for (const auto& page : results) CHECK(page.outcome == Outcome::failed);
   CHECK(page_state(database) == "1:failed:0 2:reviewed:1 3:ocr_unreviewed:0 4:native:0");
   CHECK(database.scalar_text("SELECT text FROM source_pages WHERE page_number = 2") == "Newer correction\n");
   // The edit still submits on its own, and a rerun keeps the altered file.
@@ -730,4 +728,23 @@ TEST_CASE("shared evidence still checks each owner, digest and file identity", "
   files.verify(root, file, kc::source_import::sha256_text("other"));
   std::filesystem::remove(file);
   CHECK_THROWS_AS(files.verify(root, file, digest), std::invalid_argument);
+}
+
+TEST_CASE("reviewing the next page during a batch prevents its model call", "[page-suggestion]") {
+  kc::test::TemporaryDirectory temporary;
+  const auto root = temporary.path() / "project";
+  const auto initialized = kc::storage::initialize_project(init_options(root));
+  kc::storage::Database database(initialized.state_path);
+  const auto source = seed_batch_source(root, database);
+  kc::review::ReviewService reviewer(root);
+  const auto folder = temporary.path() / "batch";
+  static_cast<void>(reviewer.export_pending_pages(source, folder));
+  ScriptedModel model;
+  model.replies = {"First", "Third"};
+  const auto results = reviewer.suggest_exported_pages(source, folder, model, [&](const auto& item) {
+    if (item.page_number == 1) static_cast<void>(reviewer.correct_page_text(source, 2, "Checked"));
+  });
+  REQUIRE(results.size() == 3U);
+  CHECK(results[1].outcome == kc::review::SuggestionOutcome::not_needed);
+  CHECK(model.requests.size() == 2U);
 }

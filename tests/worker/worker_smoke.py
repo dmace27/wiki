@@ -181,7 +181,7 @@ class App:
 
 
 def run_smoke(app: App, model: Model, tools: Path, base_url: str, scratch: Path):
-    app.call("project.status", error="invalid_project")
+    app.call("project.status", error="missing_project")
     status = app.call("project.open", create=True)["status"]
     assert status["notes"] == [] and not status["needs_recovery"], status
     config_path = app.project / "kc.json"

@@ -363,26 +363,30 @@ std::vector<BatchPageResult> ReviewService::submit_exported_pages(
   for (const auto& exported : manifest.pages) {
     BatchPageResult result{.page_number = exported.page_number};
     try {
+      auto text = read_file(directory / page_file_name(exported.page_number, ".txt"));
       const auto current = std::ranges::find(review.pages, exported.page_number,
                                              &ExtractionReviewPage::page_number);
       if (current == review.pages.end()) {
         throw ReviewError(ReviewErrorKind::page_not_found, "source has no such extracted page");
       }
-      // A finished page no longer depends on any files in the export folder.
-      if (current->text_status == domain::TextStatus::reviewed ||
-          current->text_status == domain::TextStatus::blank) {
-        result.outcome = BatchPageOutcome::already_reviewed;
-        results.push_back(std::move(result));
-        continue;
-      }
-      auto text = read_file(directory / page_file_name(exported.page_number, ".txt"));
       const auto current_hash = source_import::sha256_text(current->text);
+      const auto file_hash = source_import::sha256_text(text);
       const bool draft_is_current = current_hash == exported.draft_text_sha256;
       const bool unedited = is_unedited(text, exported, current->text);
       const bool use_suggestion =
           std::ranges::find(accept_suggestions, exported.page_number) != accept_suggestions.end();
 
-      if (use_suggestion) {
+      // Check this before staleness: after a partial run, the stored text is
+      // this file's text (or its suggestion) and no longer matches the
+      // exported draft hash.
+      if (current->text_status == domain::TextStatus::reviewed &&
+          (file_hash == current_hash || (unedited && exported.suggestion_sha256 == current_hash))) {
+        result.outcome = BatchPageOutcome::already_reviewed;
+      } else if (current->text_status == domain::TextStatus::reviewed ||
+                 current->text_status == domain::TextStatus::blank) {
+        throw ReviewError(ReviewErrorKind::invalid_state,
+                          "page was already checked with different text; inspect it again");
+      } else if (use_suggestion) {
         // Two candidate texts and one page: let the reviewer pick, never guess.
         if (!unedited) {
           throw ReviewError(ReviewErrorKind::invalid_input,
@@ -494,6 +498,10 @@ std::vector<PageSuggestionResult> ReviewService::suggest_exported_pages(
         // Extracted before blank pages had their own status. Asked about one,
         // the model answers "[illegible]" instead of nothing.
         result.outcome = SuggestionOutcome::blank;
+      } else if (!still_pending(source_id, *page)) {
+        // Reviewing another page may have taken minutes. The initial
+        // snapshot no longer tells us whether this request is needed.
+        result.outcome = SuggestionOutcome::not_needed;
       } else if (consecutive_model_failures >= maximum_consecutive_model_failures) {
         result.outcome = SuggestionOutcome::not_attempted;
       } else {

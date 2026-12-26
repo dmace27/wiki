@@ -466,6 +466,22 @@ ExtractionReview ReviewService::review_extraction(
   }
 }
 
+bool ReviewService::still_pending(const domain::SourceId& source_id, const ExtractionReviewPage& page) const {
+  try {
+    storage::Database database(checked_state_path(project_root_, config_), storage::OpenMode::read_only, false);
+    const auto source = find_latest_source(database.native_handle(), source_id);
+    Statement current(database.native_handle(),
+                      "SELECT text_status FROM source_pages WHERE source_version_id = ? "
+                      "AND page_id = ? AND is_current = 1");
+    current.bind_text(1, source.version_id.value);
+    current.bind_text(2, page.page_id.value);
+    if (current.step() != SQLITE_ROW) return false;
+    return current.text(0) != "reviewed" && current.text(0) != "blank";
+  } catch (const storage::StorageError& error) {
+    throw ReviewError(ReviewErrorKind::state_error, error.what());
+  }
+}
+
 PageCorrectionResult ReviewService::correct_page_text(
     const domain::SourceId& source_id, const std::uint32_t page_number,
     std::string corrected_text, const std::optional<domain::PageId>& expected_page_id,

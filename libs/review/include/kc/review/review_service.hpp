@@ -358,6 +358,8 @@ class ReviewService {
   [[nodiscard]] ExtractionReview review_extraction(
       const domain::SourceId& source_id, source_import::RetainedFiles& files) const;
 
+  [[nodiscard]] bool still_pending(const domain::SourceId& source_id, const ExtractionReviewPage& page) const;
+
   /// Shared by corrections and blank marks: keep referenced evidence, check
   /// the caller's expectations, and store the page under a new revision.
   [[nodiscard]] PageCorrectionResult store_page_text(
