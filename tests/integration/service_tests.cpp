@@ -5,6 +5,7 @@
 #include "../test_support.hpp"
 
 #include "kc/domain/sha256.hpp"
+#include "kc/import/source_importer.hpp"
 #include "kc/review/review_service.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -383,6 +384,19 @@ TEST_CASE("an interrupted handwriting conversion still needs reading after reope
   CHECK(app->ok("project.open", {{"create", false}})["status"]["notes"][0]["was_read"] == false);
   static_cast<void>(app->done("notes.read", {{"note_id", note}, {"retry_failed", false}}));
   CHECK(app->ok("project.status")["notes"][0]["was_read"] == true);
+}
+
+TEST_CASE("marking a reviewed scan as handwriting outside the app keeps it readable", "[service]") {
+  const auto app = App::open();
+  const auto note = app->read_scan();
+  static_cast<void>(app->ok("notes.save_page", App::save_params(note, app->page(note, 2), "Checked")));
+  kc::source_import::SourceImporter importer(app->project);
+  static_cast<void>(importer.import_file(app->scratch.path() / "Week 1.pdf",
+                                         {.source_id = kc::domain::SourceId{note}, .handwritten = true}));
+  const auto status = app->ok("project.status")["notes"][0];
+  CHECK(status["handwritten"] == true);
+  CHECK(status["was_read"] == true);
+  CHECK(app->page(note, 2)["text"] == "Checked");
 }
 
 TEST_CASE("reading reports progress and retries only failed pages", "[service]") {
