@@ -375,6 +375,16 @@ TEST_CASE("adding notes reports each file on its own", "[service]") {
   CHECK(notes[0]["was_read"] == false);
 }
 
+TEST_CASE("an interrupted handwriting conversion still needs reading after reopening", "[service]") {
+  const auto app = App::open();
+  const auto note = app->import("Again.pdf", "%PDF-1.4\nfixture");
+  static_cast<void>(app->done("notes.read", {{"note_id", note}, {"retry_failed", false}}));
+  CHECK(app->import("Again.pdf", "%PDF-1.4\nfixture", true) == note);
+  CHECK(app->ok("project.open", {{"create", false}})["status"]["notes"][0]["was_read"] == false);
+  static_cast<void>(app->done("notes.read", {{"note_id", note}, {"retry_failed", false}}));
+  CHECK(app->ok("project.status")["notes"][0]["was_read"] == true);
+}
+
 TEST_CASE("reading reports progress and retries only failed pages", "[service]") {
   const auto app = App::open();
   const auto note = app->import("Week 1.pdf", "%PDF-1.4\nfixture");

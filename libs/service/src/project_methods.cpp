@@ -29,12 +29,18 @@ Json status_json(const Project& project) {
       without_suggestion =
           count_without_suggestion(project, note, read_pages(database, note.version));
     }
+    // A cancelled conversion still has the old typed pages on disk. Offer
+    // Read again after reopening, just as notes.read would start over.
+    const bool conversion_pending = source.handwritten && source.page_count != 0U &&
+        Statement(database, "SELECT 1 FROM source_pages WHERE source_version_id = ? "
+                            "AND is_current = 1 AND force_ocr = 0 LIMIT 1",
+                  {source.latest_version_id.value}).next();
     const auto concepts = load_concepts(project, source.source_id);
     notes.push_back({{"note_id", source.source_id.value},
                      {"name", note_name(source.display_name)},
                      {"kind", domain::to_string(source.source_kind)},
                      {"handwritten", source.handwritten},
-                     {"was_read", source.page_count != 0U},
+                     {"was_read", source.page_count != 0U && !conversion_pending},
                      {"pages",
                       {{"total", source.page_count},
                        {"ready", source.ready_pages},
