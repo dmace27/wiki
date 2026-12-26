@@ -417,6 +417,9 @@ private func failed(_ code: String, _ message: String) -> [String: Any] { ["ok":
 }
 
 @MainActor @Suite(.serialized) struct EngineSchedulingTests {
+  /// A zero timeout samples the group without blocking the main actor.
+  private var hasPendingWrites: Bool { Engine.pendingWrites.wait(timeout: .now()) == .timedOut }
+
   @Test(arguments: ["notes.save_page", "articles.restore", "notes.import", "vault.reindex"])
   func quitWaitsForWrites(_ method: String) async throws {
     let spy = SpyTransport(.empty)
@@ -428,10 +431,10 @@ private func failed(_ code: String, _ message: String) -> [String: Any] { ["ok":
     }
     let task = Task { () throws -> Nothing in try await engine.call(method) }
     #expect(await eventually { !spy.calls(method).isEmpty })
-    #expect(Engine.pendingWrites.wait(timeout: .now()) == .timedOut)
+    #expect(hasPendingWrites)
     gate.signal()
     _ = try await task.value
-    #expect(Engine.pendingWrites.wait(timeout: .now()) == .success)
+    #expect(!hasPendingWrites)
   }
 
   @Test(arguments: ["project.settings", "project.health", "project.save_settings", "project.release_models"])
