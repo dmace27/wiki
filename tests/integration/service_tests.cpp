@@ -516,6 +516,25 @@ TEST_CASE("suggestions live in a folder the app cleans up", "[service]") {
   CHECK(app->review_folders(note).empty());
 }
 
+TEST_CASE("editing a queued draft during transcription advances progress", "[service]") {
+  const auto app = App::open();
+  const auto note = app->read_scan();
+  const auto folder = app->scratch.path() / "my review";
+  const auto batch = kc::review::ReviewService(app->project).export_pending_pages({note}, folder);
+  REQUIRE(batch.pages.size() == 3U);
+  app->ollama->answer = [draft = batch.pages[1].text_path](const json&) {
+    write(draft, "Edited during transcription");
+    return "Transcribed";
+  };
+  CHECK(app->done("notes.suggest", {{"note_id", note}}) == json{{"suggested", 2}, {"failed", 0}});
+  std::vector<int> progress;
+  for (const auto& event : app->events) {
+    if (event["event"] == "progress") progress.push_back(event.at("done").get<int>());
+  }
+  CHECK(progress == std::vector<int>{0, 1, 2, 3});
+  CHECK(app->items().size() == 2U);
+}
+
 TEST_CASE("suggestions reuse a folder the user exported and never remove it", "[service]") {
   const auto app = App::open();
   const auto note = app->read_scan();

@@ -190,7 +190,15 @@ Json suggest_pages(const Request& request, const Emit& emit) {
     static_cast<void>(service.suggest_exported_pages(
         note->id, *folder, *model, [&](const review::PageSuggestionResult& result) {
           using Outcome = review::SuggestionOutcome;
-          if (result.outcome == Outcome::not_needed || result.outcome == Outcome::already_suggested) return;
+          if (result.outcome == Outcome::not_needed || result.outcome == Outcome::already_suggested) {
+            // A draft can change while an earlier page is being transcribed.
+            // Only advance for pages included in the original progress total.
+            if (done < waiting.size() && waiting[done] == result.page_number) {
+              ++done;
+              progress();
+            }
+            return;
+          }
           if (result.outcome == Outcome::not_attempted) {
             ++failed;
             gave_up = true;
