@@ -28,7 +28,7 @@ import Observation
   @ObservationIgnored private var typedAgainst: String
   /// The caret, or nil when nobody is typing here.
   @ObservationIgnored var selection: TextSpan? {
-    didSet { if selection == nil, oldValue != nil { stoppedTyping() } }
+    didSet { if selection == nil, oldValue != nil { endUndoGroup() } }
   }
   @ObservationIgnored var onChange: () -> Void = {}
 
@@ -109,14 +109,14 @@ import Observation
 
   // MARK: Text from elsewhere
 
-  /// The page was read again. Untouched text follows it; the user's own stays.
-  func receive(_ page: Page) {
+  /// The page was read again. Only untouched offscreen text follows it; the user's own stays.
+  func receive(_ page: Page, isOpen: Bool = true) {
     let fresh = page.startingText
     let pageChanged = page.textSha256 != sha
     sha = page.textSha256
     if !isEdited {
       if fresh == PageText(start, flags: text.flags) { return }
-      if selection == nil { adopt(fresh) }
+      if !isOpen { adopt(fresh) }
       else { offer = Offer(text: fresh, reason: pageChanged ? .pageChanged : .betterTranscription) }
     } else if fresh.string == text.string {
       adopt(fresh)
@@ -162,11 +162,5 @@ import Observation
     text = fresh
     revision += 1
     changed()
-  }
-
-  /// Newer text that waited only for the caret can come in now.
-  private func stoppedTyping() {
-    lastStep = nil
-    if !isEdited, let offer { adopt(offer.text) }
   }
 }

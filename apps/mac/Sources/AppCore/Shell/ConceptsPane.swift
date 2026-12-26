@@ -30,11 +30,11 @@ struct ConceptsPane: View {
     EmptyNote(
       note.pages.ready == 0 ? "Check a page first" : "Find the concepts in these notes",
       detail: note.pages.ready == 0 ? "Articles are only written from pages you've checked."
-        : note.needsYou > 0 ? "\(note.needsYou) unchecked pages will be left out." : nil
+        : note.needsYou > 0 ? "\(note.needsYou) unchecked \(note.needsYou == 1 ? "page" : "pages") will be left out." : nil
     ) {
       if note.pages.ready > 0 {
         Button("Find concepts") { app.start(.findConcepts, for: note.noteId) }
-          .buttonStyle(.primary).keyboardShortcut(.return)
+          .buttonStyle(.primary)
       }
     }
   }
@@ -70,7 +70,7 @@ struct ConceptsPane: View {
             app.start(.write(titles: chosen, version: list.versionId ?? ""), for: note.noteId)
             picked = []
           }
-          .buttonStyle(.primary).keyboardShortcut(.return)
+          .buttonStyle(.primary)
           .disabled(chosen.isEmpty || app.jobs.isBusy(note.noteId))
         }
       }

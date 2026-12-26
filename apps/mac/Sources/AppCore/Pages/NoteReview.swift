@@ -41,6 +41,18 @@ import Observation
   var page: Page? { pages.indices.contains(index) ? pages[index] : nil }
   var edit: PageEdit? { page.map(edit(for:)) }
 
+  /// Check disk before choosing the initial tab, even for an all-checked note.
+  func discoverDrafts() {
+    guard !isLoaded else { return }
+    unsaved = Set(drafts.load().keys)
+  }
+
+  /// The engine already counts drafts on failed and unchecked pages.
+  var additionalChecks: Int {
+    if !isLoaded { return unsaved.count }
+    return pages.count { !$0.needsYou && unsaved.contains($0.pageNumber) }
+  }
+
   /// Unsaved typing counts: a page isn't settled until it is saved.
   func needsUser(_ page: Page) -> Bool {
     !saving.contains(page.pageNumber) && (page.needsYou || unsaved.contains(page.pageNumber))
@@ -114,12 +126,15 @@ import Observation
       index = first ?? pages.firstIndex(where: needsUser) ?? 0
     } else {
       index = min(index, max(pages.count - 1, 0))
-      for page in pages where !saving.contains(page.pageNumber) { edits[page.pageNumber]?.receive(page) }
+      for page in pages where !saving.contains(page.pageNumber) {
+        edits[page.pageNumber]?.receive(page, isOpen: page.pageNumber == self.page?.pageNumber)
+      }
     }
     isLoaded = true
   }
 
   private func restoreDrafts() {
+    unsaved = []
     let found = drafts.load()
     for page in pages {
       guard let draft = found[page.pageNumber] else { continue }
@@ -194,7 +209,8 @@ import Observation
             ? "Page \(number) changed before it was saved. Your text is still there."
             : "Page \(number) changed before it was saved. Please check it again.")
         } else {
-          app.show(error)
+          let name = app.note(noteID)?.name ?? noteID
+          app.toast = Toast(message: "Couldn't save page \(number) of \(name). \(error.localizedDescription)", isError: true)
         }
       }
     }

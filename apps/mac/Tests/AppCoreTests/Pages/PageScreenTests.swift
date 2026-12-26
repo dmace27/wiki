@@ -12,7 +12,8 @@ import Testing
     _ = NSApplication.shared
     await app.open()
     window.isReleasedWhenClosed = false
-    window.contentView = NSHostingView(rootView: PageReviewScreen(app: app, noteID: "nt_prob8"))
+    let review = NoteReview(app: app, noteID: "nt_prob8")
+    window.contentView = NSHostingView(rootView: PageReviewScreen(app: app, noteID: review.noteID, review: review))
     window.orderFrontRegardless()
     try await settle { self.text != nil && self.text!.string.contains("Conditional") }
     return try #require(text)

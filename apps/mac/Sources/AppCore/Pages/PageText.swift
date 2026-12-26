@@ -40,14 +40,12 @@ struct PageText: Equatable, Sendable {
     }
   }
 
-  /// Every kind of line break becomes "\n", so lines mean the same thing here
-  /// and in the text view.
+  /// Match suggestion_check.cpp's LF boundaries and trailing CR removal.
+  /// Keep a final empty editor line so a trailing newline survives saving.
   static func split(_ text: String) -> [String] {
-    var plain = text.replacingOccurrences(of: "\r\n", with: "\n")
-    for other in ["\r", "\u{2028}", "\u{2029}", "\u{85}", "\u{0B}", "\u{0C}"] {
-      plain = plain.replacingOccurrences(of: other, with: "\n")
+    text.utf8.split(separator: 10, omittingEmptySubsequences: false).map { line in
+      String(decoding: line.last == 13 ? line.dropLast() : line, as: UTF8.self)
     }
-    return plain.components(separatedBy: "\n")
   }
 
   var string: String { lines.map(\.text).joined(separator: "\n") }
