@@ -16,6 +16,16 @@ enum Appearance: String, CaseIterable {
 
 struct SettingsView: View {
   let app: AppModel
+  var body: some View {
+    // A project switch resets every result and picker, even in an open window.
+    ProjectSettings(app: app, engine: app.engine).id(ObjectIdentifier(app.engine))
+  }
+}
+
+private struct ProjectSettings: View {
+  let app: AppModel
+  // In-flight actions must stay bound to the project that started them.
+  let engine: Engine
   @AppStorage(Appearance.key) private var appearance = Appearance.system
   @AppStorage(AppModel.releaseKey) private var releasesModels = true
   @State private var settings: EngineSettings?
@@ -35,9 +45,9 @@ struct SettingsView: View {
             .onChange(of: appearance) { appearance.apply() }
         }
         section("Project") {
-          Text((app.engine.project.path as NSString).abbreviatingWithTildeInPath).foregroundStyle(Color.theme(Theme.muted)).textSelection(.enabled)
+          Text((engine.project.path as NSString).abbreviatingWithTildeInPath).foregroundStyle(Color.theme(Theme.muted)).textSelection(.enabled)
           HStack(spacing: Theme.xs) {
-            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([app.engine.project]) }
+            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([engine.project]) }
             Button("Open another") { openAnother() }.disabled(app.jobs.running != nil)
           }
           .buttonStyle(.quiet).padding(.leading, -10)
@@ -76,9 +86,9 @@ struct SettingsView: View {
           }
           if let message { Text(message).foregroundStyle(Color.theme(Theme.muted)) }
           HStack(spacing: Theme.xs) {
-            Button("Check again") { run { health = try await app.engine.health() } }
-            Button("Check vault") { run { vault = try await app.engine.checkVault() } }
-            Button("Rebuild search") { run { try await app.engine.reindexVault(); message = "Search is up to date" } }
+            Button("Check again") { run { health = try await engine.health() } }
+            Button("Check vault") { run { vault = try await engine.checkVault() } }
+            Button("Rebuild search") { run { try await engine.reindexVault(); message = "Search is up to date" } }
           }
           .buttonStyle(.quiet).padding(.leading, -10).disabled(busy)
         }
@@ -89,8 +99,8 @@ struct SettingsView: View {
     .background(Color.theme(Theme.surface)).foregroundStyle(Color.theme(Theme.text)).font(Theme.body)
     .tint(.theme(Theme.primary))
     .task {
-      settings = try? await app.engine.settings()
-      health = try? await app.engine.health()
+      settings = try? await engine.settings()
+      health = try? await engine.health()
     }
   }
 
@@ -113,7 +123,7 @@ struct SettingsView: View {
     }
   }
 
-  private func save(write: String, page: String) { run { settings = try await app.engine.saveSettings(writeModel: write, pageModel: page) } }
+  private func save(write: String, page: String) { run { settings = try await engine.saveSettings(writeModel: write, pageModel: page) } }
   private func run(_ work: @escaping () async throws -> Void) {
     busy = true
     message = nil
