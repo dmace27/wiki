@@ -216,8 +216,10 @@ struct MathSource {
     if character.isWhitespace { return " " }
     // A space that doesn't break.
     if character == "~" { return "\\ " }
-    // These mean something else in LaTeX, but a reader who wrote "50%" meant the sign.
-    if character == "%" || character == "#" {
+    // Obsidian treats an unescaped percent as a comment. Show the source
+    // instead of rendering text that would disappear in the vault.
+    if character == "%" { throw Unsupported() }
+    if character == "#" {
       symbols.append(character)
       return "\\\(character)"
     }

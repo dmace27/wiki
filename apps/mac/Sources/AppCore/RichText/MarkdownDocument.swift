@@ -27,6 +27,8 @@ struct Block: Hashable {
 /// An article as it should be read: without frontmatter, ownership comments, the
 /// list of sources, or headings that lead nowhere.
 struct MarkdownDocument {
+  /// Keep non-rendered source available only for comparing revisions.
+  private(set) var hiddenSource: [String] = []
   private(set) var blocks: [Block] = []
   /// Page IDs in the order the article first cites them.
   private(set) var citations: [String] = []
@@ -40,8 +42,10 @@ struct MarkdownDocument {
 
   init(_ markdown: String, showsTitle: Bool = true) {
     var text = markdown.replacingOccurrences(of: "\r\n", with: "\n")
+    let original = text
     let title = Self.removeFrontmatter(from: &text)
-    var lines = Self.removeComments(from: text.components(separatedBy: "\n"))
+    if text != original { hiddenSource.append(String(original.dropLast(text.count))) }
+    var lines = Self.removeComments(from: text.components(separatedBy: "\n"), hidden: &hiddenSource)
     let definitions = Self.removeDefinitions(from: &lines)
     for (id, words) in definitions where Self.isPage(id) {
       sourceNames[id] = InlineParser.parse(words, .article).map(\.words).joined()
@@ -84,7 +88,7 @@ struct MarkdownDocument {
   }
 
   /// Removes `<!-- -->`, which holds the ownership markers, and Obsidian's `%% %%`. Code keeps both.
-  private static func removeComments(from lines: [String]) -> [String] {
+  private static func removeComments(from lines: [String], hidden: inout [String]) -> [String] {
     var output: [String] = []
     var fence: String?, closing: String?
     for line in lines {
@@ -98,7 +102,11 @@ struct MarkdownDocument {
       var rest = Substring(line), visible = ""
       while !rest.isEmpty {
         if let mark = closing {
-          guard let end = rest.range(of: mark) else { break }
+          guard let end = rest.range(of: mark) else {
+            hidden[hidden.count - 1] += String(rest) + "\n"
+            break
+          }
+          hidden[hidden.count - 1] += String(rest[..<end.upperBound])
           rest = rest[end.upperBound...]
           closing = nil
         } else {
@@ -109,6 +117,7 @@ struct MarkdownDocument {
           }
           visible += rest[..<start.lowerBound]
           rest = rest[start.upperBound...]
+          hidden.append(String(rest.base[start]))
           closing = start == html ? "-->" : "%%"
         }
       }

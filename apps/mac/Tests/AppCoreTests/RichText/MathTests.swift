@@ -12,13 +12,13 @@ import Testing
     #"\begin{cases} 1 & x > 0 \\ 0 & \text{otherwise} \end{cases}"#, #"\begin{bmatrix} 1 & 2 \\ 3 & 4 \end{bmatrix}"#,
     #"\left( \frac{a}{b} \right)^2"#, #"\sqrt[3]{x}"#, #"\hat{p}, \bar{x}, \vec{v}, \widehat{p}"#, #"\text{2nd ace, 50\%}"#,
     #"\lim_{h \to 0}"#, #"\alpha\beta\Gamma"#, #"a \ne b, a \leq b, a \approx b"#, #"A^c, A^{\complement}"#, #"n!"#, #"\binom{n}{k}"#,
-    #"x ∈ ℝ"#, #"α + β ≤ ∞"#, #"\operatorname{Var}(X)"#, #"\overrightarrow{AB}"#, #"\cancel{x}"#, #"50%"#, #"a~b"#,
+    #"x ∈ ℝ"#, #"α + β ≤ ∞"#, #"\operatorname{Var}(X)"#, #"\overrightarrow{AB}"#, #"\cancel{x}"#, #"50\%"#, #"a~b"#,
     #"\begin{aligned} a &= b \\ &= c \end{aligned}"#, #"\max_{\theta} L(\theta)"#, #"\pi*2"#, #"\left\{ x \middle| y \right\}"#, #"|x| < 1"#, #"\|x\|"#,
   ]) func drawsCommonFormulas(_ latex: String) { #expect(isDrawn(latex)) }
 
   /// Broken, or known to lose or change a symbol.
   @Test(arguments: [
-    #"\frac{1}{2"#, #"x^2^3"#, #"x_"#, #"\foo"#, #"\left( x"#, #"a & b"#, #"\mathcal{x}"#, #"}"#, #"{"#, #"\"#, #""#, #" "#,
+    #"\frac{1}{2"#, #"50%"#, #"x^2^3"#, #"x_"#, #"\foo"#, #"\left( x"#, #"a & b"#, #"\mathcal{x}"#, #"}"#, #"{"#, #"\"#, #""#, #" "#,
     #"\begin{cases} x"#, #"\end{cases}"#, #"\begin{foo}x\end{foo}"#, #"\hat{}"#, #"\color{red}{x}"#, #"\nleqslant"#, "\u{0007}",
   ]) func refusesWhatItCannotDraw(_ latex: String) { #expect(!isDrawn(latex)) }
 

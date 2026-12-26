@@ -54,7 +54,8 @@ struct ArticleDiff {
     case (.title, .title), (.heading, .heading), (.paragraph, .paragraph), (.item, .item), (.note, .note): break
     default: return false
     }
-    guard old.quote == new.quote else { return false }
+    // Word-level edits cannot express changes to markers or heading levels.
+    guard old.kind == new.kind, old.indent == new.indent, old.quote == new.quote else { return false }
     let first = tokens(old.inlines).filter(\.isWord), second = tokens(new.inlines).filter(\.isWord)
     guard !first.isEmpty, !second.isEmpty else { return false }
     var counts = Dictionary(first.map { ($0, 1) }, uniquingKeysWith: +)

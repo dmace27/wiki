@@ -55,7 +55,13 @@ struct ArticleComposer {
     let old = before.map { MarkdownDocument($0, showsTitle: showsTitle) }
     var composer = ArticleComposer(document, old: old)
     if let old {
-      composer.append(ArticleDiff(from: old.blocks, to: document.blocks).parts)
+      var parts = ArticleDiff(from: old.blocks, to: document.blocks).parts
+      if old.hiddenSource != document.hiddenSource {
+        let previous = old.hiddenSource.map { Block(kind: .code($0)) }
+        let current = document.hiddenSource.map { Block(kind: .code($0)) }
+        parts += ArticleDiff(from: previous, to: current).parts.filter(\.isChanged)
+      }
+      composer.append(parts)
     } else {
       composer.append(document.blocks.map { ArticleDiff.Part(block: $0, change: .same, runs: []) })
     }

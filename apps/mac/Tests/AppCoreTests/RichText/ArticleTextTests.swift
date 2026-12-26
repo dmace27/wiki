@@ -7,6 +7,19 @@ import Testing
     RichText.plainText(ArticleComposer.compose(markdown, comparedTo: before, showsTitle: showsTitle).text)
   }
 
+  @Test func revealsChangesOutsideTheWords() {
+    for (before, after) in [("- [ ] Read", "- [x] Read"), ("## Read\n\nBody", "### Read\n\nBody"), ("1. Read", "2. Read")] {
+      let diff = ArticleDiff(from: MarkdownDocument(before).blocks, to: MarkdownDocument(after).blocks)
+      #expect(diff.parts.contains { $0.change == .removed })
+      #expect(diff.parts.contains { $0.change == .added })
+    }
+    let old = "---\ntag: old\n---\nBody <!-- original -->"
+    let new = "---\ntag: new\n---\nBody <!-- updated -->"
+    let comparison = shown(new, before: old)
+    for value in ["tag: old", "tag: new", "original", "updated"] { #expect(comparison.contains(value)) }
+    #expect(!shown(new).contains("updated"))
+  }
+
   @Test func showsOnlyWhatIsForReading() {
     let text = shown(RichTextGallery.article)
     #expect(text.hasPrefix("Conditional probability\nDefinition\n$P(A|B)$ is the chance"))
