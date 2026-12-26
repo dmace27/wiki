@@ -196,7 +196,8 @@ import Observation
             ? "Page \(number) changed before it was saved. Your text is still there."
             : "Page \(number) changed before it was saved. Please check it again.")
         } else {
-          app.show(error)
+          let name = app.note(noteID)?.name ?? noteID
+          app.toast = Toast(message: "Couldn't save page \(number) of \(name). \(error.localizedDescription)", isError: true)
         }
       }
     }

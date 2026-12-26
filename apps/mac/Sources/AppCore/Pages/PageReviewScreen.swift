@@ -19,15 +19,14 @@ struct PageReviewScreen: View {
     Group {
       if let page = review.page, let edit = review.edit {
         VStack(spacing: 0) {
-          SplitPlanes {
-            PageImageView(path: page.imagePath, label: "Page \(page.pageNumber)", zoom: zoom, neighbors: neighbors)
-          } right: {
-            VStack(alignment: .leading, spacing: 0) {
-              PageNotice(page: page, edit: edit)
-              PageTextEditor(edit: edit, actions: text) { review.step($0) }
+          if let path = page.imagePath {
+            SplitPlanes {
+              PageImageView(path: path, label: "Page \(page.pageNumber)", zoom: zoom, neighbors: neighbors)
+            } right: {
+              editor(page, edit)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color.theme(Theme.surface))
+          } else {
+            editor(page, edit)
           }
           Edge(.horizontal)
           PageBar(review: review, edit: edit, text: text)
@@ -52,6 +51,15 @@ struct PageReviewScreen: View {
     .onChange(of: app.status) { Task { await review.reload() } }
     .onChange(of: app.jobs.isBusy(noteID)) { Task { await review.reload() } }
     .onDisappear { review.keepDrafts() }
+  }
+
+  private func editor(_ page: Page, _ edit: PageEdit) -> some View {
+    VStack(alignment: .leading, spacing: 0) {
+      PageNotice(page: page, edit: edit)
+      PageTextEditor(edit: edit, actions: text) { review.step($0) }
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .background(Color.theme(Theme.surface))
   }
 
   /// The page after this one that needs the user, then the ones on either side.
@@ -138,11 +146,11 @@ private struct PageNotice: View {
         Button(offer.reason == .pageChanged ? "Show new text" : "Use it") { edit.takeOffer() }
           .buttonStyle(.quiet).fixedSize().help("Undo brings your text back")
       }
-    } else if page.state == .failed {
+    } else if page.state == .failed, page.suggestion == nil {
       row("This page couldn't be read. Type what's on it.", color: Theme.failed)
     } else if page.state == .blank {
       row("This page looks blank.", color: Theme.muted)
-    } else if page.state == .toCheck, page.suggestion?.wholePageUnchecked == true {
+    } else if page.needsYou, page.suggestion?.wholePageUnchecked == true {
       row("Compare every line. The first reading was too rough to help.", color: Theme.check)
     }
   }
@@ -201,8 +209,8 @@ private struct PageBar: View {
       let kind: PageEdgeStrip.Mark.Kind = !review.needsUser(page) ? .settled : page.state == .failed ? .failed : .check
       let words = switch page.state {
       case _ where isUnsaved && kind != .settled: "not saved"
-      case .failed where kind == .failed: "couldn't be read"
-      case .toCheck where kind == .check: "to check"
+      case .failed where kind == .failed && page.suggestion == nil: "couldn't be read"
+      case _ where page.needsYou && kind != .settled: "to check"
       case .blank: "blank"
       case .ready: "ready"
       default: "checked"
